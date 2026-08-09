@@ -1,0 +1,21 @@
+/** FR-PC-1 / FR-PC-6 media limits (M4 decision D2=A). */
+export const POST_TEXT_MAX_LENGTH = 2000;
+export const POST_MAX_IMAGES = 10;
+export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+export const VIDEO_MAX_DURATION_SECONDS = 60;
+
+export const IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+] as const;
+
+export const VIDEO_MIME_TYPES = ['video/mp4'] as const;
+
+/**
+ * Soft-deleted posts are hidden from feeds immediately (FR-PC-2).
+ * Retention: keep records for 30 days, then purge.
+ * Purge job is intentionally deferred (M4 decision D3=C) — document for later milestone.
+ */
+export const SOFT_DELETE_RETENTION_DAYS = 30;

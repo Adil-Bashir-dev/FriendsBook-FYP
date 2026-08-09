@@ -6,7 +6,11 @@ import { AuthModule } from './modules/auth/auth.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { HealthModule } from './modules/health/health.module';
 import { MailModule } from './modules/mail/mail.module';
+import { MediaModule } from './modules/media/media.module';
+import { ModerationModule } from './modules/moderation/moderation.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { PostsModule } from './modules/posts/posts.module';
+import { ReelsModule } from './modules/reels/reels.module';
 import { UsersModule } from './modules/users/users.module';
 
 @Module({
@@ -22,6 +26,10 @@ import { UsersModule } from './modules/users/users.module';
     AuthModule,
     NotificationsModule,
     FriendsModule,
+    MediaModule,
+    ModerationModule,
+    ReelsModule,
+    PostsModule,
     HealthModule,
   ],
 })

@@ -41,3 +41,6 @@ Thumbs.db
 # Nest / Vite optional local artifacts
 backend/dist/
 frontend/dist/
+
+# Local media uploads (M4 D5=A)
+backend/uploads/

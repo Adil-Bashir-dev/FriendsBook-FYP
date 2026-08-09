@@ -91,6 +91,14 @@ export class NotificationsGateway
     this.server.to(this.userRoom(userId)).emit('notification:new', payload);
   }
 
+  /** M4 feed/reaction fanout — reuses the same JWT-authenticated gateway. */
+  emitToUsers(userIds: string[], event: string, payload: unknown) {
+    const unique = [...new Set(userIds.filter(Boolean))];
+    for (const userId of unique) {
+      this.server.to(this.userRoom(userId)).emit(event, payload);
+    }
+  }
+
   private userRoom(userId: string) {
     return `user:${userId}`;
   }

@@ -7,9 +7,9 @@ const SOCKET_URL =
 
 let socket = null;
 
-export function connectNotificationsSocket(accessToken, onNotificationNew) {
+export function connectAppSocket(accessToken, handlers = {}) {
   if (!accessToken) {
-    disconnectNotificationsSocket();
+    disconnectAppSocket();
     return null;
   }
 
@@ -29,20 +29,31 @@ export function connectNotificationsSocket(accessToken, onNotificationNew) {
   });
 
   socket.on('notification:new', (payload) => {
-    if (typeof onNotificationNew === 'function') {
-      onNotificationNew(payload);
-    }
+    handlers.onNotificationNew?.(payload);
+  });
+  socket.on('feed:new_post', (payload) => {
+    handlers.onFeedNew?.(payload);
+  });
+  socket.on('reaction:update', (payload) => {
+    handlers.onReactionUpdate?.(payload);
   });
 
   return socket;
 }
 
-export function disconnectNotificationsSocket() {
+/** @deprecated use connectAppSocket */
+export function connectNotificationsSocket(accessToken, onNotificationNew) {
+  return connectAppSocket(accessToken, { onNotificationNew });
+}
+
+export function disconnectAppSocket() {
   if (socket) {
     socket.removeAllListeners();
     socket.disconnect();
     socket = null;
   }
 }
+
+export const disconnectNotificationsSocket = disconnectAppSocket;
 
 export { SOCKET_URL };

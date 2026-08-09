@@ -66,6 +66,68 @@ export const notificationsApi = {
     request('/notifications', { method: 'DELETE', accessToken }),
 };
 
+export const feedApi = {
+  getFeed: (accessToken) => request('/feed', { accessToken }),
+  createPost: async ({ content, files }, accessToken) => {
+    const form = new FormData();
+    form.append('content', content || '');
+    (files || []).forEach((file) => form.append('media', file));
+    const response = await fetch(`${API_BASE_URL}/posts`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw Object.assign(new Error(data.message || 'Failed to create post'), {
+        status: response.status,
+        data,
+      });
+    }
+    return data;
+  },
+  createReel: async ({ caption, file }, accessToken) => {
+    const form = new FormData();
+    form.append('caption', caption || '');
+    if (file) form.append('video', file);
+    const response = await fetch(`${API_BASE_URL}/reels`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw Object.assign(new Error(data.message || 'Failed to create reel'), {
+        status: response.status,
+        data,
+      });
+    }
+    return data;
+  },
+  likePost: (postId, accessToken) =>
+    request(`/posts/${postId}/like`, { method: 'POST', accessToken }),
+  dislikePost: (postId, accessToken) =>
+    request(`/posts/${postId}/dislike`, { method: 'POST', accessToken }),
+  deletePost: (postId, accessToken) =>
+    request(`/posts/${postId}`, { method: 'DELETE', accessToken }),
+  listComments: (postId, accessToken) =>
+    request(`/posts/${postId}/comments`, { accessToken }),
+  addComment: (postId, content, accessToken) =>
+    request(`/posts/${postId}/comments`, {
+      method: 'POST',
+      body: { content },
+      accessToken,
+    }),
+  reportPost: (postId, reason, accessToken) =>
+    request(`/posts/${postId}/report`, {
+      method: 'POST',
+      body: { reason },
+      accessToken,
+    }),
+  likeReel: (reelId, accessToken) =>
+    request(`/reels/${reelId}/like`, { method: 'POST', accessToken }),
+};
+
 export const friendsApi = {
   searchUsers: (q, accessToken) =>
     request(`/users/search?q=${encodeURIComponent(q)}`, { accessToken }),

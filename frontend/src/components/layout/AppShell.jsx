@@ -3,12 +3,16 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { logoutUser } from '../../features/auth/authSlice';
 import {
+  feedItemReceived,
+  reactionUpdated,
+} from '../../features/feed/feedSlice';
+import {
   notificationReceived,
   resetNotificationsState,
 } from '../../features/notifications/notificationsSlice';
 import {
-  connectNotificationsSocket,
-  disconnectNotificationsSocket,
+  connectAppSocket,
+  disconnectAppSocket,
 } from '../../services/socket';
 import NotificationsBell from '../notifications/NotificationsBell';
 
@@ -19,21 +23,23 @@ function AppShell({ title, children }) {
 
   useEffect(() => {
     if (!accessToken) {
-      disconnectNotificationsSocket();
+      disconnectAppSocket();
       return undefined;
     }
 
-    connectNotificationsSocket(accessToken, (payload) => {
-      dispatch(notificationReceived(payload));
+    connectAppSocket(accessToken, {
+      onNotificationNew: (payload) => dispatch(notificationReceived(payload)),
+      onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
+      onReactionUpdate: (payload) => dispatch(reactionUpdated(payload)),
     });
 
     return () => {
-      disconnectNotificationsSocket();
+      disconnectAppSocket();
     };
   }, [accessToken, dispatch]);
 
   const onLogout = async () => {
-    disconnectNotificationsSocket();
+    disconnectAppSocket();
     dispatch(resetNotificationsState());
     await dispatch(logoutUser());
     navigate('/login');
@@ -59,7 +65,7 @@ function AppShell({ title, children }) {
               to="/app"
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
             >
-              Home
+              Feed
             </Link>
             <Link
               to="/friends"

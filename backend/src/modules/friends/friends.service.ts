@@ -182,6 +182,30 @@ export class FriendsService {
   }
 
   async listFriends(userId: string) {
+    const friendIds = await this.getFriendIds(userId);
+    const friends = await this.usersService.findByIds(friendIds);
+    return {
+      friends: friends.map((u) => this.usersService.toPublicUser(u)),
+    };
+  }
+
+  /** Users this account follows. */
+  async getFollowingIds(userId: string): Promise<string[]> {
+    const edges = await this.followModel
+      .find({ followerId: new Types.ObjectId(userId) })
+      .exec();
+    return edges.map((e) => e.followingId.toString());
+  }
+
+  /** Users who follow this account. */
+  async getFollowerIds(userId: string): Promise<string[]> {
+    const edges = await this.followModel
+      .find({ followingId: new Types.ObjectId(userId) })
+      .exec();
+    return edges.map((e) => e.followerId.toString());
+  }
+
+  async getFriendIds(userId: string): Promise<string[]> {
     const friendships = await this.friendRequestModel
       .find({
         status: FriendRequestStatus.ACCEPTED,
@@ -192,16 +216,35 @@ export class FriendsService {
       })
       .exec();
 
-    const friendIds = friendships.map((f) =>
+    return friendships.map((f) =>
       f.senderId.toString() === userId
         ? f.receiverId.toString()
         : f.senderId.toString(),
     );
+  }
 
-    const friends = await this.usersService.findByIds(friendIds);
-    return {
-      friends: friends.map((u) => this.usersService.toPublicUser(u)),
-    };
+  /**
+   * Feed audience authors for a viewer (D4=C):
+   * self ∪ following ∪ friends.
+   */
+  async getFeedAuthorIds(viewerId: string): Promise<string[]> {
+    const [following, friends] = await Promise.all([
+      this.getFollowingIds(viewerId),
+      this.getFriendIds(viewerId),
+    ]);
+    return [...new Set([viewerId, ...following, ...friends])];
+  }
+
+  /**
+   * Users who should receive realtime fanout for an author's new content:
+   * followers ∪ friends (not the author).
+   */
+  async getContentAudienceIds(authorId: string): Promise<string[]> {
+    const [followers, friends] = await Promise.all([
+      this.getFollowerIds(authorId),
+      this.getFriendIds(authorId),
+    ]);
+    return [...new Set([...followers, ...friends])].filter((id) => id !== authorId);
   }
 
   async follow(followerId: string, followingId: string) {

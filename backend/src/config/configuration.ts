@@ -42,4 +42,9 @@ export default () => ({
       'http://localhost:3000/api/auth/google/callback',
   },
   frontendUrl: process.env.FRONTEND_URL ?? 'http://localhost:5173',
+  media: {
+    publicBaseUrl:
+      process.env.MEDIA_PUBLIC_BASE_URL ??
+      `http://localhost:${process.env.PORT ?? '3000'}`,
+  },
 });
