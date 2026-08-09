@@ -1,60 +1,32 @@
-import { Link } from 'react-router-dom';
 import { useSelector } from 'react-redux';
+import AboutSection from '../components/landing/AboutSection';
+import CommunitySection from '../components/landing/CommunitySection';
+import CTASection from '../components/landing/CTASection';
+import FeatureSection from '../components/landing/FeatureSection';
+import HeroSection from '../components/landing/HeroSection';
+import LandingFooter from '../components/landing/LandingFooter';
+import LandingNavbar from '../components/landing/LandingNavbar';
+import '../components/landing/landing.css';
 
 function HomePage() {
-  const { projectName } = useSelector((state) => state.app);
   const { accessToken, user } = useSelector((state) => state.auth);
+  const isAuthenticated = Boolean(accessToken);
 
   return (
-    <main className="min-h-screen flex items-center justify-center px-6 py-12">
-      <section className="w-full max-w-2xl text-center">
-        <p className="mb-4 text-sm font-semibold uppercase tracking-[0.2em] text-slate-500">
-          Final Year Project
-        </p>
-        <h1 className="mb-4 text-5xl font-bold tracking-tight text-slate-900 sm:text-6xl">
-          {projectName}
-        </h1>
-        <p className="mb-8 text-lg text-slate-600">
-          Unified social networking foundation with secure authentication.
-        </p>
-
-        <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
-          {accessToken ? (
-            <>
-              <Link
-                to="/app"
-                className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white"
-              >
-                Continue as {user?.fullName || 'user'}
-              </Link>
-              <Link
-                to="/login"
-                className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-700"
-              >
-                Switch account
-              </Link>
-            </>
-          ) : (
-            <>
-              <Link
-                to="/register"
-                className="rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white"
-              >
-                Get started
-              </Link>
-              <Link
-                to="/login"
-                className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-700"
-              >
-                Login
-              </Link>
-            </>
-          )}
-        </div>
-
-        <p className="mt-8 text-sm text-slate-500">Milestone M1 — Authentication</p>
-      </section>
-    </main>
+    <div className="fb-landing min-h-screen">
+      <LandingNavbar isAuthenticated={isAuthenticated} />
+      <main>
+        <HeroSection
+          isAuthenticated={isAuthenticated}
+          userName={user?.fullName}
+        />
+        <FeatureSection />
+        <CommunitySection />
+        <AboutSection />
+        <CTASection isAuthenticated={isAuthenticated} />
+      </main>
+      <LandingFooter />
+    </div>
   );
 }
 

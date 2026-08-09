@@ -7,8 +7,10 @@ import GoogleCallbackPage from './pages/GoogleCallbackPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import MarketplacePage from './pages/MarketplacePage';
+import PrivacyPage from './pages/PrivacyPage';
 import RegisterPage from './pages/RegisterPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
+import TermsPage from './pages/TermsPage';
 import UserProfilePage from './pages/UserProfilePage';
 import VerifyOtpPage from './pages/VerifyOtpPage';
 
@@ -23,6 +25,8 @@ function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
         <Route path="/app" element={<AppHomePage />} />
         <Route path="/friends" element={<FriendsPage />} />
         <Route path="/messages" element={<ChatPage />} />
