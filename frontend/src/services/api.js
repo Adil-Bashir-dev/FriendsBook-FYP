@@ -214,6 +214,36 @@ export const storiesApi = {
     request(`/stories/${storyId}/viewers`, { accessToken }),
 };
 
+export const marketplaceApi = {
+  listAds: (params = {}, accessToken) => {
+    const q = new URLSearchParams();
+    if (params.category) q.set('category', params.category);
+    if (params.location) q.set('location', params.location);
+    if (params.page) q.set('page', String(params.page));
+    if (params.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request(`/marketplace/ads${qs ? `?${qs}` : ''}`, { accessToken });
+  },
+  searchAds: (params = {}, accessToken) => {
+    const q = new URLSearchParams();
+    if (params.q) q.set('q', params.q);
+    if (params.category) q.set('category', params.category);
+    if (params.location) q.set('location', params.location);
+    if (params.page) q.set('page', String(params.page));
+    if (params.limit) q.set('limit', String(params.limit));
+    const qs = q.toString();
+    return request(`/marketplace/ads/search${qs ? `?${qs}` : ''}`, {
+      accessToken,
+    });
+  },
+  trending: (accessToken) =>
+    request('/marketplace/trending', { accessToken }),
+  getAd: (externalId, accessToken) =>
+    request(`/marketplace/ads/${encodeURIComponent(externalId)}`, {
+      accessToken,
+    }),
+};
+
 export const friendsApi = {
   searchUsers: (q, accessToken) =>
     request(`/users/search?q=${encodeURIComponent(q)}`, { accessToken }),

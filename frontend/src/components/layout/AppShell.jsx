@@ -9,6 +9,7 @@ import {
   resetChatState,
   typingUpdated,
 } from '../../features/chat/chatSlice';
+import { resetMarketplaceState } from '../../features/marketplace/marketplaceSlice';
 import {
   feedItemReceived,
   reactionUpdated,
@@ -68,6 +69,7 @@ function AppShell({ title, children }) {
     disconnectAppSocket();
     dispatch(resetNotificationsState());
     dispatch(resetChatState());
+    dispatch(resetMarketplaceState());
     await dispatch(logoutUser());
     navigate('/login');
   };
@@ -110,6 +112,12 @@ function AppShell({ title, children }) {
                   {totalUnread}
                 </span>
               ) : null}
+            </Link>
+            <Link
+              to="/marketplace"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+            >
+              Marketplace
             </Link>
             <NotificationsBell />
             <button

@@ -61,5 +61,9 @@ export default () => ({
     apiUrl: process.env.AI_MODERATION_API_URL ?? '',
     apiKey: process.env.AI_MODERATION_API_KEY ?? '',
   },
+  marketplace: {
+    // M8 D1=D: mock (default) | external (swappable stub)
+    provider: process.env.MARKETPLACE_PROVIDER ?? 'mock',
+  },
 });
 
