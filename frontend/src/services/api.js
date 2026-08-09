@@ -55,6 +55,46 @@ export const authApi = {
   me: (accessToken) => request('/users/me', { accessToken }),
 };
 
+export const friendsApi = {
+  searchUsers: (q, accessToken) =>
+    request(`/users/search?q=${encodeURIComponent(q)}`, { accessToken }),
+  getUser: (userId, accessToken) => request(`/users/${userId}`, { accessToken }),
+  listFriends: (accessToken) => request('/friends', { accessToken }),
+  listRequests: (direction, accessToken) =>
+    request(`/friends/requests?direction=${direction || 'all'}`, {
+      accessToken,
+    }),
+  sendRequest: (receiverId, accessToken) =>
+    request('/friends/requests', {
+      method: 'POST',
+      body: { receiverId },
+      accessToken,
+    }),
+  acceptRequest: (requestId, accessToken) =>
+    request(`/friends/requests/${requestId}/accept`, {
+      method: 'POST',
+      accessToken,
+    }),
+  rejectRequest: (requestId, accessToken) =>
+    request(`/friends/requests/${requestId}/reject`, {
+      method: 'POST',
+      accessToken,
+    }),
+  cancelRequest: (requestId, accessToken) =>
+    request(`/friends/requests/${requestId}`, {
+      method: 'DELETE',
+      accessToken,
+    }),
+  follow: (userId, accessToken) =>
+    request(`/users/${userId}/follow`, { method: 'POST', accessToken }),
+  unfollow: (userId, accessToken) =>
+    request(`/users/${userId}/follow`, { method: 'DELETE', accessToken }),
+  listFollowers: (userId, accessToken) =>
+    request(`/users/${userId}/followers`, { accessToken }),
+  listFollowing: (userId, accessToken) =>
+    request(`/users/${userId}/following`, { accessToken }),
+};
+
 export function getGoogleAuthUrl() {
   return `${API_BASE_URL}/auth/google`;
 }

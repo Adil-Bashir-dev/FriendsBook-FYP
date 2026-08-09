@@ -1,0 +1,411 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { FRIEND_REQUEST_PENDING_EXPIRY_MS } from '../../common/constants/social.constants';
+import { UsersService } from '../users/users.service';
+import { Follow, FollowDocument } from './schemas/follow.schema';
+import {
+  FriendRequest,
+  FriendRequestDocument,
+  FriendRequestStatus,
+} from './schemas/friend-request.schema';
+
+@Injectable()
+export class FriendsService {
+  constructor(
+    @InjectModel(FriendRequest.name)
+    private readonly friendRequestModel: Model<FriendRequestDocument>,
+    @InjectModel(Follow.name)
+    private readonly followModel: Model<FollowDocument>,
+    private readonly usersService: UsersService,
+  ) {}
+
+  async sendRequest(senderId: string, receiverId: string) {
+    if (senderId === receiverId) {
+      throw new BadRequestException('You cannot send a friend request to yourself.');
+    }
+
+    const receiver = await this.requireActiveUser(receiverId);
+
+    if (await this.areFriends(senderId, receiverId)) {
+      throw new ConflictException('You are already friends.');
+    }
+
+    await this.expireOverduePendingBetween(senderId, receiverId);
+
+    const pending = await this.findPendingBetween(senderId, receiverId);
+    if (pending) {
+      throw new ConflictException('Friend request already sent.');
+    }
+
+    const expiresAt = new Date(Date.now() + FRIEND_REQUEST_PENDING_EXPIRY_MS);
+    const created = await this.friendRequestModel.create({
+      senderId: new Types.ObjectId(senderId),
+      receiverId: new Types.ObjectId(receiverId),
+      status: FriendRequestStatus.PENDING,
+      expiresAt,
+    });
+
+    return {
+      message: 'Friend request sent.',
+      request: this.toRequestDto(created),
+      receiver: this.usersService.toPublicUser(receiver),
+    };
+  }
+
+  async acceptRequest(userId: string, requestId: string) {
+    const request = await this.getRequestOrThrow(requestId);
+    await this.ensurePendingNotExpired(request);
+
+    if (request.receiverId.toString() !== userId) {
+      throw new ForbiddenException('Only the recipient can accept this request.');
+    }
+
+    if (await this.areFriends(request.senderId.toString(), request.receiverId.toString())) {
+      throw new ConflictException('You are already friends.');
+    }
+
+    request.status = FriendRequestStatus.ACCEPTED;
+    request.respondedAt = new Date();
+    request.expiresAt = undefined;
+    await request.save();
+
+    return {
+      message: 'Friend request accepted.',
+      request: this.toRequestDto(request),
+    };
+  }
+
+  async rejectRequest(userId: string, requestId: string) {
+    const request = await this.getRequestOrThrow(requestId);
+    await this.ensurePendingNotExpired(request);
+
+    if (request.receiverId.toString() !== userId) {
+      throw new ForbiddenException('Only the recipient can decline this request.');
+    }
+
+    // UC-6.1: decline removes the record
+    await this.friendRequestModel.deleteOne({ _id: request._id });
+
+    return { message: 'Friend request declined.' };
+  }
+
+  async cancelRequest(userId: string, requestId: string) {
+    const request = await this.getRequestOrThrow(requestId);
+    await this.ensurePendingNotExpired(request);
+
+    if (request.senderId.toString() !== userId) {
+      throw new ForbiddenException('Only the sender can cancel this request.');
+    }
+
+    await this.friendRequestModel.deleteOne({ _id: request._id });
+    return { message: 'Friend request cancelled.' };
+  }
+
+  async listRequests(userId: string, direction: 'incoming' | 'outgoing' | 'all' = 'all') {
+    await this.expireOverduePendingForUser(userId);
+
+    const userObjectId = new Types.ObjectId(userId);
+    const filter: Record<string, unknown> = {
+      status: FriendRequestStatus.PENDING,
+    };
+
+    if (direction === 'incoming') {
+      filter.receiverId = userObjectId;
+    } else if (direction === 'outgoing') {
+      filter.senderId = userObjectId;
+    } else {
+      filter.$or = [{ senderId: userObjectId }, { receiverId: userObjectId }];
+    }
+
+    const requests = await this.friendRequestModel
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .exec();
+
+    const userIds = new Set<string>();
+    for (const req of requests) {
+      userIds.add(req.senderId.toString());
+      userIds.add(req.receiverId.toString());
+    }
+
+    const users = await this.usersService.findByIds([...userIds]);
+    const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+
+    return {
+      requests: requests.map((req) => ({
+        ...this.toRequestDto(req),
+        sender: userMap.has(req.senderId.toString())
+          ? this.usersService.toPublicUser(userMap.get(req.senderId.toString())!)
+          : null,
+        receiver: userMap.has(req.receiverId.toString())
+          ? this.usersService.toPublicUser(userMap.get(req.receiverId.toString())!)
+          : null,
+      })),
+    };
+  }
+
+  async listFriends(userId: string) {
+    const friendships = await this.friendRequestModel
+      .find({
+        status: FriendRequestStatus.ACCEPTED,
+        $or: [
+          { senderId: new Types.ObjectId(userId) },
+          { receiverId: new Types.ObjectId(userId) },
+        ],
+      })
+      .exec();
+
+    const friendIds = friendships.map((f) =>
+      f.senderId.toString() === userId
+        ? f.receiverId.toString()
+        : f.senderId.toString(),
+    );
+
+    const friends = await this.usersService.findByIds(friendIds);
+    return {
+      friends: friends.map((u) => this.usersService.toPublicUser(u)),
+    };
+  }
+
+  async follow(followerId: string, followingId: string) {
+    if (followerId === followingId) {
+      throw new BadRequestException('You cannot follow yourself.');
+    }
+
+    await this.requireActiveUser(followingId);
+
+    try {
+      await this.followModel.create({
+        followerId: new Types.ObjectId(followerId),
+        followingId: new Types.ObjectId(followingId),
+      });
+    } catch (error: unknown) {
+      if (
+        typeof error === 'object' &&
+        error &&
+        'code' in error &&
+        (error as { code?: number }).code === 11000
+      ) {
+        throw new ConflictException('You are already following this user.');
+      }
+      throw error;
+    }
+
+    return { message: 'Now following user.' };
+  }
+
+  async unfollow(followerId: string, followingId: string) {
+    const result = await this.followModel
+      .deleteOne({
+        followerId: new Types.ObjectId(followerId),
+        followingId: new Types.ObjectId(followingId),
+      })
+      .exec();
+
+    if (result.deletedCount === 0) {
+      throw new NotFoundException('Follow relationship not found.');
+    }
+
+    return { message: 'Unfollowed user.' };
+  }
+
+  async listFollowers(userId: string) {
+    await this.requireActiveUser(userId);
+    const edges = await this.followModel
+      .find({ followingId: new Types.ObjectId(userId) })
+      .exec();
+    const users = await this.usersService.findByIds(
+      edges.map((e) => e.followerId.toString()),
+    );
+    return { followers: users.map((u) => this.usersService.toPublicUser(u)) };
+  }
+
+  async listFollowing(userId: string) {
+    await this.requireActiveUser(userId);
+    const edges = await this.followModel
+      .find({ followerId: new Types.ObjectId(userId) })
+      .exec();
+    const users = await this.usersService.findByIds(
+      edges.map((e) => e.followingId.toString()),
+    );
+    return { following: users.map((u) => this.usersService.toPublicUser(u)) };
+  }
+
+  async areFriends(userA: string, userB: string): Promise<boolean> {
+    const count = await this.friendRequestModel
+      .countDocuments({
+        status: FriendRequestStatus.ACCEPTED,
+        $or: [
+          {
+            senderId: new Types.ObjectId(userA),
+            receiverId: new Types.ObjectId(userB),
+          },
+          {
+            senderId: new Types.ObjectId(userB),
+            receiverId: new Types.ObjectId(userA),
+          },
+        ],
+      })
+      .exec();
+    return count > 0;
+  }
+
+  async isFollowing(followerId: string, followingId: string): Promise<boolean> {
+    const count = await this.followModel
+      .countDocuments({
+        followerId: new Types.ObjectId(followerId),
+        followingId: new Types.ObjectId(followingId),
+      })
+      .exec();
+    return count > 0;
+  }
+
+  async getRelationshipState(viewerId: string, targetId: string) {
+    if (viewerId === targetId) {
+      return {
+        isSelf: true,
+        isFriend: false,
+        isFollowing: false,
+        pendingOutgoing: null,
+        pendingIncoming: null,
+      };
+    }
+
+    await this.expireOverduePendingBetween(viewerId, targetId);
+
+    const [isFriend, isFollowing, pendingOutgoing, pendingIncoming] =
+      await Promise.all([
+        this.areFriends(viewerId, targetId),
+        this.isFollowing(viewerId, targetId),
+        this.friendRequestModel
+          .findOne({
+            senderId: new Types.ObjectId(viewerId),
+            receiverId: new Types.ObjectId(targetId),
+            status: FriendRequestStatus.PENDING,
+          })
+          .exec(),
+        this.friendRequestModel
+          .findOne({
+            senderId: new Types.ObjectId(targetId),
+            receiverId: new Types.ObjectId(viewerId),
+            status: FriendRequestStatus.PENDING,
+          })
+          .exec(),
+      ]);
+
+    return {
+      isSelf: false,
+      isFriend,
+      isFollowing,
+      pendingOutgoing: pendingOutgoing ? this.toRequestDto(pendingOutgoing) : null,
+      pendingIncoming: pendingIncoming ? this.toRequestDto(pendingIncoming) : null,
+    };
+  }
+
+  private async requireActiveUser(userId: string) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user id.');
+    }
+    const user = await this.usersService.findById(userId);
+    if (!user || !user.isActive) {
+      throw new NotFoundException('This user is unavailable.');
+    }
+    return user;
+  }
+
+  private async getRequestOrThrow(requestId: string) {
+    if (!Types.ObjectId.isValid(requestId)) {
+      throw new BadRequestException('Invalid friend request id.');
+    }
+    const request = await this.friendRequestModel.findById(requestId).exec();
+    if (!request) {
+      throw new NotFoundException('Friend request not found.');
+    }
+    return request;
+  }
+
+  private async findPendingBetween(userA: string, userB: string) {
+    return this.friendRequestModel
+      .findOne({
+        status: FriendRequestStatus.PENDING,
+        $or: [
+          {
+            senderId: new Types.ObjectId(userA),
+            receiverId: new Types.ObjectId(userB),
+          },
+          {
+            senderId: new Types.ObjectId(userB),
+            receiverId: new Types.ObjectId(userA),
+          },
+        ],
+      })
+      .exec();
+  }
+
+  private async ensurePendingNotExpired(request: FriendRequestDocument) {
+    if (request.status !== FriendRequestStatus.PENDING) {
+      throw new BadRequestException('Friend request is not pending.');
+    }
+
+    if (request.expiresAt && request.expiresAt.getTime() <= Date.now()) {
+      request.status = FriendRequestStatus.EXPIRED;
+      await request.save();
+      throw new BadRequestException('Friend request has expired.');
+    }
+  }
+
+  private async expireOverduePendingBetween(userA: string, userB: string) {
+    await this.friendRequestModel
+      .updateMany(
+        {
+          status: FriendRequestStatus.PENDING,
+          expiresAt: { $lte: new Date() },
+          $or: [
+            {
+              senderId: new Types.ObjectId(userA),
+              receiverId: new Types.ObjectId(userB),
+            },
+            {
+              senderId: new Types.ObjectId(userB),
+              receiverId: new Types.ObjectId(userA),
+            },
+          ],
+        },
+        { $set: { status: FriendRequestStatus.EXPIRED } },
+      )
+      .exec();
+  }
+
+  private async expireOverduePendingForUser(userId: string) {
+    const userObjectId = new Types.ObjectId(userId);
+    await this.friendRequestModel
+      .updateMany(
+        {
+          status: FriendRequestStatus.PENDING,
+          expiresAt: { $lte: new Date() },
+          $or: [{ senderId: userObjectId }, { receiverId: userObjectId }],
+        },
+        { $set: { status: FriendRequestStatus.EXPIRED } },
+      )
+      .exec();
+  }
+
+  private toRequestDto(request: FriendRequestDocument) {
+    return {
+      id: request._id.toString(),
+      senderId: request.senderId.toString(),
+      receiverId: request.receiverId.toString(),
+      status: request.status,
+      createdAt: request.createdAt,
+      respondedAt: request.respondedAt ?? null,
+      expiresAt: request.expiresAt ?? null,
+    };
+  }
+}

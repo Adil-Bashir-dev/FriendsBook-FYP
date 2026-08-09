@@ -1,11 +1,13 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import AppHomePage from './pages/AppHomePage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
+import FriendsPage from './pages/FriendsPage';
 import GoogleCallbackPage from './pages/GoogleCallbackPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
+import UserProfilePage from './pages/UserProfilePage';
 import VerifyOtpPage from './pages/VerifyOtpPage';
 
 function App() {
@@ -20,6 +22,8 @@ function App() {
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
         <Route path="/app" element={<AppHomePage />} />
+        <Route path="/friends" element={<FriendsPage />} />
+        <Route path="/users/:id" element={<UserProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

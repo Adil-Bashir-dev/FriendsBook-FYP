@@ -2,7 +2,7 @@ import { createSlice } from '@reduxjs/toolkit';
 
 const initialState = {
   projectName: 'FriendsBook',
-  milestone: 'M1 — Authentication',
+  milestone: 'M2 — Friends / Follow',
   message:
     'Frontend foundation is running with React, Tailwind CSS, and Redux Toolkit.',
 };
