@@ -1,12 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import mongoose from 'mongoose';
+import { InjectConnection } from '@nestjs/mongoose';
+import { Connection } from 'mongoose';
 
 export type DatabaseStatus = 'connected' | 'disconnected' | 'not_configured';
 
 @Injectable()
 export class HealthService {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    @InjectConnection() private readonly connection: Connection,
+  ) {}
 
   getHealth() {
     const mongodbUri = this.configService.get<string>('mongodbUri', '');
@@ -17,7 +21,7 @@ export class HealthService {
 
     if (databaseConfigured) {
       // readyState: 0 = disconnected, 1 = connected, 2 = connecting, 3 = disconnecting
-      databaseConnected = mongoose.connection.readyState === 1;
+      databaseConnected = this.connection.readyState === 1;
       databaseStatus = databaseConnected ? 'connected' : 'disconnected';
     }
 

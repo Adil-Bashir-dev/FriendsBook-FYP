@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { HealthController } from './health.controller';
 import { HealthService } from './health.service';
@@ -16,6 +17,10 @@ describe('HealthController', () => {
           useValue: {
             get: jest.fn().mockReturnValue(''),
           },
+        },
+        {
+          provide: getConnectionToken(),
+          useValue: { readyState: 0 },
         },
       ],
     }).compile();

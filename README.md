@@ -64,8 +64,15 @@ See `backend/.env.example` for placeholders.
 
 ## Milestone status
 
-- **M0** — Project foundation (current)
-- **M1+** — Authentication and feature modules (not implemented yet)
+- **M0** — Project foundation
+- **M1** — Authentication (registration, OTP, JWT, password reset, Google OAuth)
+- **M2+** — Social/feature modules (not implemented yet)
+
+### Auth notes (M1)
+
+- OTP expiry: **10 minutes** for registration and password-reset (confirmed M1 decision)
+- Account lockout: **15 minutes** after **5** failed login attempts (UC-2 + team decision)
+- Configure SMTP and Google OAuth credentials in `backend/.env` for full email/OAuth testing
 
 ## Scripts
 

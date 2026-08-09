@@ -1,33 +1,36 @@
-import { Global, Logger, Module, OnModuleInit } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import mongoose from 'mongoose';
+import { MongooseModule } from '@nestjs/mongoose';
 
 @Global()
-@Module({})
-export class DatabaseModule implements OnModuleInit {
-  private readonly logger = new Logger(DatabaseModule.name);
+@Module({
+  imports: [
+    MongooseModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        const uri = configService.get<string>('mongodbUri')?.trim();
+        const logger = new Logger('DatabaseModule');
 
-  constructor(private readonly configService: ConfigService) {}
+        if (!uri) {
+          logger.warn(
+            'MONGODB_URI is not set. Database features will be unavailable until it is configured in backend/.env.',
+          );
+          // Placeholder URI keeps Nest bootstrap possible for local inspection.
+          // Real Atlas URI should be provided for authentication flows.
+          return {
+            uri: 'mongodb://127.0.0.1:27017/friendsbook_unconfigured',
+            serverSelectionTimeoutMS: 1000,
+            autoIndex: false,
+          };
+        }
 
-  async onModuleInit(): Promise<void> {
-    const uri = this.configService.get<string>('mongodbUri')?.trim();
-
-    if (!uri) {
-      this.logger.warn(
-        'MONGODB_URI is not set. Backend will run without a database connection. Add your MongoDB Atlas URI to backend/.env when ready.',
-      );
-      return;
-    }
-
-    try {
-      await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 5000,
-      });
-      this.logger.log('Successfully connected to MongoDB');
-    } catch {
-      this.logger.error(
-        'Failed to connect to MongoDB. Verify MONGODB_URI in backend/.env. Backend will continue running for foundation checks.',
-      );
-    }
-  }
-}
+        logger.log('Configuring MongoDB connection via Mongoose');
+        return {
+          uri,
+          serverSelectionTimeoutMS: 10000,
+        };
+      },
+    }),
+  ],
+})
+export class DatabaseModule {}
