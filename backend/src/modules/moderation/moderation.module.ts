@@ -4,6 +4,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { AI_MODERATION_PROVIDER_TOKEN } from '../../common/constants/moderation.constants';
 import { Post, PostSchema } from '../posts/schemas/post.schema';
 import { Reel, ReelSchema } from '../reels/schemas/reel.schema';
+import { Story, StorySchema } from '../stories/schemas/story.schema';
 import { ModerationController } from './moderation.controller';
 import { ModerationService } from './moderation.service';
 import { ExternalAiModerationProvider } from './providers/external-ai-moderation.provider';
@@ -20,6 +21,7 @@ import {
       { name: ModerationQueue.name, schema: ModerationQueueSchema },
       { name: Post.name, schema: PostSchema },
       { name: Reel.name, schema: ReelSchema },
+      { name: Story.name, schema: StorySchema },
     ]),
   ],
   controllers: [ModerationController],

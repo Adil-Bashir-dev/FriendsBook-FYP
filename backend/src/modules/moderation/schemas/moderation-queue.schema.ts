@@ -8,6 +8,7 @@ export enum ModerationContentType {
   COMMENT = 'comment',
   IMAGE = 'image',
   REEL = 'reel',
+  STORY = 'story',
 }
 
 export enum ModerationVerdict {

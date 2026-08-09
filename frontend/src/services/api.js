@@ -145,6 +145,37 @@ export const feedApi = {
     request(`/reels/${reelId}/like`, { method: 'POST', accessToken }),
 };
 
+export const storiesApi = {
+  list: (accessToken) => request('/stories', { accessToken }),
+  create: async (file, accessToken) => {
+    const form = new FormData();
+    if (file) form.append('media', file);
+    const response = await fetch(`${API_BASE_URL}/stories`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const raw = data?.message;
+      const message =
+        typeof raw === 'object' && raw !== null
+          ? raw.message || 'Failed to create story'
+          : raw || 'Failed to create story';
+      throw Object.assign(new Error(message), {
+        status: response.status,
+        data,
+        moderation: data?.moderation || raw?.moderation || null,
+      });
+    }
+    return data;
+  },
+  getOne: (storyId, accessToken) =>
+    request(`/stories/${storyId}`, { accessToken }),
+  viewers: (storyId, accessToken) =>
+    request(`/stories/${storyId}/viewers`, { accessToken }),
+};
+
 export const friendsApi = {
   searchUsers: (q, accessToken) =>
     request(`/users/search?q=${encodeURIComponent(q)}`, { accessToken }),

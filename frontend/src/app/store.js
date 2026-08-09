@@ -4,6 +4,7 @@ import authReducer from '../features/auth/authSlice';
 import feedReducer from '../features/feed/feedSlice';
 import friendsReducer from '../features/friends/friendsSlice';
 import notificationsReducer from '../features/notifications/notificationsSlice';
+import storiesReducer from '../features/stories/storiesSlice';
 
 export const store = configureStore({
   reducer: {
@@ -12,6 +13,7 @@ export const store = configureStore({
     friends: friendsReducer,
     notifications: notificationsReducer,
     feed: feedReducer,
+    stories: storiesReducer,
   },
 });
 

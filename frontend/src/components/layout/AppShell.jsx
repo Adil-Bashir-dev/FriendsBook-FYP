@@ -10,6 +10,7 @@ import {
   notificationReceived,
   resetNotificationsState,
 } from '../../features/notifications/notificationsSlice';
+import { storyReceived } from '../../features/stories/storiesSlice';
 import {
   connectAppSocket,
   disconnectAppSocket,
@@ -31,13 +32,13 @@ function AppShell({ title, children }) {
       onNotificationNew: (payload) => dispatch(notificationReceived(payload)),
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
       onReactionUpdate: (payload) => dispatch(reactionUpdated(payload)),
+      onStoryNew: (payload) => dispatch(storyReceived(payload)),
     });
 
     return () => {
       disconnectAppSocket();
     };
   }, [accessToken, dispatch]);
-
   const onLogout = async () => {
     disconnectAppSocket();
     dispatch(resetNotificationsState());

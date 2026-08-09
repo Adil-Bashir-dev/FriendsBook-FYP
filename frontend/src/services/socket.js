@@ -37,6 +37,9 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('reaction:update', (payload) => {
     handlers.onReactionUpdate?.(payload);
   });
+  socket.on('story:new', (payload) => {
+    handlers.onStoryNew?.(payload);
+  });
 
   return socket;
 }

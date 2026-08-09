@@ -13,6 +13,11 @@ export const IMAGE_MIME_TYPES = [
 
 export const VIDEO_MIME_TYPES = ['video/mp4'] as const;
 
+/** M6 D2=A / FR-ST-1: JPG/PNG only, 5MB; no GIF/video stories. */
+export const STORY_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png'] as const;
+export const STORY_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const STORY_TTL_HOURS = 24;
+
 /**
  * Soft-deleted posts are hidden from feeds immediately (FR-PC-2).
  * Retention: keep records for 30 days, then purge.

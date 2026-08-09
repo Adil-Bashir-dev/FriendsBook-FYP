@@ -3,6 +3,8 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AppShell from '../components/layout/AppShell';
+import StoriesBar from '../components/stories/StoriesBar';
+import StoryViewer from '../components/stories/StoryViewer';
 import { fetchCurrentUser } from '../features/auth/authSlice';
 import {
   addComment,
@@ -17,6 +19,12 @@ import {
   loadFeed,
   reportPost,
 } from '../features/feed/feedSlice';
+import {
+  clearStoriesMessages,
+  createStory,
+  loadStories,
+  openStoryViewer,
+} from '../features/stories/storiesSlice';
 import { formatTimestamp } from '../utils/time';
 
 function AppHomePage() {
@@ -25,6 +33,13 @@ function AppHomePage() {
   const { accessToken, user } = useSelector((state) => state.auth);
   const { items, status, error, info, commentsByPost, createStatus } =
     useSelector((state) => state.feed);
+  const {
+    rings,
+    status: storiesStatus,
+    createStatus: storyCreateStatus,
+    error: storiesError,
+    info: storiesInfo,
+  } = useSelector((state) => state.stories);
 
   const [showComposer, setShowComposer] = useState(false);
   const [composerMode, setComposerMode] = useState('post');
@@ -34,6 +49,8 @@ function AppHomePage() {
   const [reelCaption, setReelCaption] = useState('');
   const [commentDrafts, setCommentDrafts] = useState({});
   const [reportDrafts, setReportDrafts] = useState({});
+  const [showStoryUpload, setShowStoryUpload] = useState(false);
+  const [storyFile, setStoryFile] = useState(null);
 
   useEffect(() => {
     if (!accessToken) {
@@ -42,6 +59,7 @@ function AppHomePage() {
     }
     dispatch(fetchCurrentUser());
     dispatch(loadFeed());
+    dispatch(loadStories());
   }, [accessToken, dispatch, navigate]);
 
   if (!accessToken) return null;
@@ -71,10 +89,79 @@ function AppHomePage() {
     dispatch(loadFeed());
   };
 
+  const onCreateStory = async (event) => {
+    event.preventDefault();
+    dispatch(clearStoriesMessages());
+    if (!storyFile) return;
+    const result = await dispatch(createStory(storyFile));
+    if (createStory.rejected.match(result)) {
+      return;
+    }
+    setStoryFile(null);
+    setShowStoryUpload(false);
+    dispatch(loadStories());
+  };
+
+  const feedError = error || storiesError;
+  const feedInfo = info || storiesInfo;
+
   return (
     <AppShell title="Home Feed">
-      <Alert type="error" message={error} />
-      <Alert type="success" message={info} />
+      <Alert type="error" message={feedError} />
+      <Alert type="success" message={feedInfo} />
+
+      <StoriesBar
+        rings={rings}
+        loading={storiesStatus === 'loading'}
+        currentUserId={user?.id}
+        onAddStory={() => setShowStoryUpload(true)}
+        onOpenRing={(ring) =>
+          dispatch(
+            openStoryViewer({
+              ring,
+              index: 0,
+            }),
+          )
+        }
+      />
+
+      {showStoryUpload ? (
+        <section className="rounded-2xl bg-white p-5 ring-1 ring-slate-200">
+          <h2 className="mb-2 text-sm font-semibold text-slate-800">Add Story</h2>
+          <p className="mb-3 text-xs text-slate-500">
+            JPG or PNG only, max 5MB. Content is checked by AI before publishing.
+          </p>
+          <form className="space-y-3" onSubmit={onCreateStory}>
+            <input
+              type="file"
+              accept="image/jpeg,image/png"
+              required
+              onChange={(e) => setStoryFile(e.target.files?.[0] || null)}
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
+                disabled={storyCreateStatus === 'loading'}
+              >
+                {storyCreateStatus === 'loading' ? 'Uploading…' : 'Share story'}
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border px-4 py-2 text-sm"
+                onClick={() => {
+                  setShowStoryUpload(false);
+                  setStoryFile(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
+      <StoryViewer />
 
       <section className="rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200">
         <button

@@ -21,6 +21,17 @@ export type StoredMedia = {
   kind: 'image' | 'video';
 };
 
+export type SaveUploadsOptions = {
+  allowImages: boolean;
+  allowVideo: boolean;
+  /** Override allowed image MIME types (defaults to IMAGE_MIME_TYPES). */
+  imageMimeTypes?: readonly string[];
+  /** Override max image bytes (defaults to IMAGE_MAX_BYTES). */
+  imageMaxBytes?: number;
+  videoMimeTypes?: readonly string[];
+  videoMaxBytes?: number;
+};
+
 @Injectable()
 export class MediaService {
   private readonly uploadRoot: string;
@@ -39,15 +50,20 @@ export class MediaService {
 
   async saveUploads(
     files: Express.Multer.File[],
-    options: { allowImages: boolean; allowVideo: boolean },
+    options: SaveUploadsOptions,
   ): Promise<StoredMedia[]> {
     if (!files?.length) return [];
+
+    const imageMimes = options.imageMimeTypes ?? IMAGE_MIME_TYPES;
+    const videoMimes = options.videoMimeTypes ?? VIDEO_MIME_TYPES;
+    const imageMax = options.imageMaxBytes ?? IMAGE_MAX_BYTES;
+    const videoMax = options.videoMaxBytes ?? VIDEO_MAX_BYTES;
 
     const saved: StoredMedia[] = [];
     for (const file of files) {
       const mime = file.mimetype;
-      const isImage = (IMAGE_MIME_TYPES as readonly string[]).includes(mime);
-      const isVideo = (VIDEO_MIME_TYPES as readonly string[]).includes(mime);
+      const isImage = (imageMimes as readonly string[]).includes(mime);
+      const isVideo = (videoMimes as readonly string[]).includes(mime);
 
       if (isImage && !options.allowImages) {
         throw new BadRequestException('Images are not allowed for this upload.');
@@ -60,10 +76,10 @@ export class MediaService {
           'Unsupported file type. Please upload an image or video.',
         );
       }
-      if (isImage && file.size > IMAGE_MAX_BYTES) {
+      if (isImage && file.size > imageMax) {
         throw new BadRequestException('File size exceeds the allowed limit.');
       }
-      if (isVideo && file.size > VIDEO_MAX_BYTES) {
+      if (isVideo && file.size > videoMax) {
         throw new BadRequestException('File size exceeds the allowed limit.');
       }
 

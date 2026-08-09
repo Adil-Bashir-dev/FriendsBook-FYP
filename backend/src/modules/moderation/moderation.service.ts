@@ -14,6 +14,7 @@ import {
 } from '../../common/constants/moderation.constants';
 import { Post, PostDocument, PostStatus } from '../posts/schemas/post.schema';
 import { Reel, ReelDocument, ReelStatus } from '../reels/schemas/reel.schema';
+import { Story, StoryDocument } from '../stories/schemas/story.schema';
 import type {
   AiModerationCheckInput,
   AiModerationProvider,
@@ -55,6 +56,8 @@ export class ModerationService {
     private readonly postModel: Model<PostDocument>,
     @InjectModel(Reel.name)
     private readonly reelModel: Model<ReelDocument>,
+    @InjectModel(Story.name)
+    private readonly storyModel: Model<StoryDocument>,
     private readonly configService: ConfigService,
   ) {
     this.timeoutMs =
@@ -70,7 +73,7 @@ export class ModerationService {
    * Prefer evaluateForPublish / evaluateAndRecord in M5.
    */
   async moderateContent(input: {
-    contentType: 'post' | 'comment' | 'image' | 'reel' | 'video';
+    contentType: 'post' | 'comment' | 'image' | 'reel' | 'video' | 'story';
     text?: string;
     mediaUrls?: string[];
   }) {
@@ -96,7 +99,7 @@ export class ModerationService {
    * persist ModerationQueue audit row (D14), return publish decision.
    */
   async evaluateForPublish(input: {
-    contentType: 'post' | 'comment' | 'image' | 'reel' | 'video';
+    contentType: 'post' | 'comment' | 'image' | 'reel' | 'video' | 'story';
     text?: string;
     mediaUrls?: string[];
     hasVideo?: boolean;
@@ -322,12 +325,14 @@ export class ModerationService {
     const reel = post
       ? null
       : await this.reelModel.findById(contentId).exec();
+    const story =
+      post || reel ? null : await this.storyModel.findById(contentId).exec();
 
-    if (!post && !reel) {
+    if (!post && !reel && !story) {
       throw new NotFoundException('Content not found.');
     }
 
-    const ownerId = (post ?? reel)!.authorId.toString();
+    const ownerId = (post ?? reel ?? story)!.authorId.toString();
     if (ownerId !== userId) {
       throw new ForbiddenException(
         'You can only view moderation status for your own content.',
@@ -339,11 +344,23 @@ export class ModerationService {
       .sort({ createdAt: -1 })
       .exec();
 
+    const contentType = post ? 'post' : reel ? 'reel' : 'story';
+    const contentStatus = post
+      ? post.status
+      : reel
+        ? reel.status
+        : story!.status;
+    const isDeleted = post
+      ? post.isDeleted
+      : reel
+        ? reel.isDeleted
+        : false;
+
     return {
       contentId,
-      contentType: post ? 'post' : 'reel',
-      contentStatus: post ? post.status : reel!.status,
-      isDeleted: post ? post.isDeleted : reel!.isDeleted,
+      contentType,
+      contentStatus,
+      isDeleted,
       moderation: latest
         ? {
             queueId: latest._id.toString(),
@@ -359,10 +376,11 @@ export class ModerationService {
   }
 
   private toContentType(
-    type: 'post' | 'comment' | 'image' | 'reel' | 'video',
+    type: 'post' | 'comment' | 'image' | 'reel' | 'video' | 'story',
   ): ModerationContentType {
     if (type === 'comment') return ModerationContentType.COMMENT;
     if (type === 'image') return ModerationContentType.IMAGE;
+    if (type === 'story') return ModerationContentType.STORY;
     if (type === 'reel' || type === 'video') return ModerationContentType.REEL;
     return ModerationContentType.POST;
   }

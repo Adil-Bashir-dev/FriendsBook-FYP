@@ -1,5 +1,5 @@
 export type AiModerationCheckInput = {
-  contentType: 'post' | 'comment' | 'image' | 'reel' | 'video';
+  contentType: 'post' | 'comment' | 'image' | 'reel' | 'video' | 'story';
   text?: string;
   mediaUrls?: string[];
   /** When true, media includes video that this FYP mock cannot moderate. */

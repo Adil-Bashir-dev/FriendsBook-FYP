@@ -6,6 +6,7 @@ import { Types } from 'mongoose';
 import { AI_MODERATION_PROVIDER_TOKEN } from '../../common/constants/moderation.constants';
 import { Post, PostStatus } from '../posts/schemas/post.schema';
 import { Reel } from '../reels/schemas/reel.schema';
+import { Story } from '../stories/schemas/story.schema';
 import { ModerationService } from './moderation.service';
 import {
   ModerationQueue,
@@ -19,6 +20,7 @@ describe('ModerationService', () => {
   let queueModel: { create: jest.Mock; updateOne: jest.Mock; findOne: jest.Mock };
   let postModel: { findById: jest.Mock; updateOne: jest.Mock };
   let reelModel: { findById: jest.Mock };
+  let storyModel: { findById: jest.Mock };
 
   const userId = new Types.ObjectId().toString();
   const contentId = new Types.ObjectId().toString();
@@ -39,6 +41,7 @@ describe('ModerationService', () => {
       updateOne: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) }),
     };
     reelModel = { findById: jest.fn() };
+    storyModel = { findById: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -47,6 +50,7 @@ describe('ModerationService', () => {
         { provide: getModelToken(ModerationQueue.name), useValue: queueModel },
         { provide: getModelToken(Post.name), useValue: postModel },
         { provide: getModelToken(Reel.name), useValue: reelModel },
+        { provide: getModelToken(Story.name), useValue: storyModel },
         {
           provide: ConfigService,
           useValue: {
@@ -266,6 +270,9 @@ describe('ModerationService', () => {
       exec: jest.fn().mockResolvedValue(null),
     });
     reelModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+    storyModel.findById.mockReturnValue({
       exec: jest.fn().mockResolvedValue(null),
     });
     await expect(

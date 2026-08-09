@@ -1,0 +1,64 @@
+import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { HydratedDocument, Types } from 'mongoose';
+
+export type StoryDocument = HydratedDocument<Story>;
+
+export enum StoryMediaType {
+  IMAGE = 'image',
+}
+
+/** M6 D6=C: pending follows M5 post pattern; only PUBLISHED appears in public bar. */
+export enum StoryStatus {
+  PENDING_MODERATION = 'PENDING_MODERATION',
+  PUBLISHED = 'PUBLISHED',
+}
+
+@Schema({ _id: false })
+export class StoryViewerEntry {
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  userId!: Types.ObjectId;
+
+  @Prop({ required: true, default: () => new Date() })
+  viewedAt!: Date;
+}
+
+@Schema({ timestamps: { createdAt: true, updatedAt: true } })
+export class Story {
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  authorId!: Types.ObjectId;
+
+  @Prop({ required: true })
+  mediaUrl!: string;
+
+  @Prop({
+    required: true,
+    enum: StoryMediaType,
+    default: StoryMediaType.IMAGE,
+  })
+  mediaType!: StoryMediaType;
+
+  @Prop({ type: [StoryViewerEntry], default: [] })
+  viewers!: StoryViewerEntry[];
+
+  /** Indexed only via TTL below (D7=A) — do not also set index:true here. */
+  @Prop({ required: true })
+  expiresAt!: Date;
+
+  @Prop({
+    required: true,
+    enum: StoryStatus,
+    default: StoryStatus.PUBLISHED,
+    index: true,
+  })
+  status!: StoryStatus;
+
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export const StorySchema = SchemaFactory.createForClass(Story);
+
+StorySchema.index({ authorId: 1, createdAt: -1 });
+StorySchema.index({ status: 1, expiresAt: 1 });
+/** D7=A: MongoDB TTL deletes document when expiresAt is reached (PER-4 ~+5 min). */
+StorySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
