@@ -47,4 +47,19 @@ export default () => ({
       process.env.MEDIA_PUBLIC_BASE_URL ??
       `http://localhost:${process.env.PORT ?? '3000'}`,
   },
+  moderation: {
+    // D1=B: mock (default) | external (adapter stub)
+    provider: process.env.AI_MODERATION_PROVIDER ?? 'mock',
+    // D3=C: default 3000ms (PER-3)
+    timeoutMs: parseInt(process.env.AI_MODERATION_TIMEOUT_MS ?? '3000', 10),
+    // D13=A
+    confidenceThreshold: parseInt(
+      process.env.AI_MODERATION_CONFIDENCE_THRESHOLD ?? '70',
+      10,
+    ),
+    // Reserved for future real provider (server-side only)
+    apiUrl: process.env.AI_MODERATION_API_URL ?? '',
+    apiKey: process.env.AI_MODERATION_API_KEY ?? '',
+  },
 });
+

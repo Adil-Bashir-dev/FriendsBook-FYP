@@ -31,7 +31,10 @@ export const createPost = createAsyncThunk(
     try {
       return await feedApi.createPost({ content, files }, getToken(getState));
     } catch (error) {
-      return rejectWithValue(error.message);
+      return rejectWithValue({
+        message: error.message,
+        moderation: error.moderation || error.data?.moderation || null,
+      });
     }
   },
 );
@@ -42,7 +45,10 @@ export const createReel = createAsyncThunk(
     try {
       return await feedApi.createReel({ caption, file }, getToken(getState));
     } catch (error) {
-      return rejectWithValue(error.message);
+      return rejectWithValue({
+        message: error.message,
+        moderation: error.moderation || error.data?.moderation || null,
+      });
     }
   },
 );
@@ -99,7 +105,10 @@ export const addComment = createAsyncThunk(
     try {
       return await feedApi.addComment(postId, content, getToken(getState));
     } catch (error) {
-      return rejectWithValue(error.message);
+      return rejectWithValue({
+        message: error.message,
+        moderation: error.moderation || error.data?.moderation || null,
+      });
     }
   },
 );
@@ -192,19 +201,23 @@ const feedSlice = createSlice({
       })
       .addCase(createPost.fulfilled, (state, action) => {
         state.createStatus = 'succeeded';
+        state.error = null;
         state.info = action.payload.message;
-        if (action.payload.post) {
+        const post = action.payload.post;
+        // Only show PUBLISHED content in the public feed (M4 + M5)
+        if (post && post.status === 'PUBLISHED') {
           state.items = [
-            { itemType: 'post', post: action.payload.post },
+            { itemType: 'post', post },
             ...state.items.filter(
-              (i) => !(i.itemType === 'post' && i.post?.id === action.payload.post.id),
+              (i) => !(i.itemType === 'post' && i.post?.id === post.id),
             ),
           ];
         }
       })
       .addCase(createPost.rejected, (state, action) => {
         state.createStatus = 'failed';
-        state.error = action.payload || 'Failed to create post';
+        state.error =
+          action.payload?.message || action.payload || 'Failed to create post';
       })
       .addCase(createReel.fulfilled, (state, action) => {
         state.info = action.payload.message;
@@ -218,7 +231,8 @@ const feedSlice = createSlice({
         }
       })
       .addCase(createReel.rejected, (state, action) => {
-        state.error = action.payload || 'Failed to create reel';
+        state.error =
+          action.payload?.message || action.payload || 'Failed to create reel';
       })
       .addCase(likePost.fulfilled, (state, action) => {
         const post = action.payload.post;
@@ -246,6 +260,10 @@ const feedSlice = createSlice({
         state.commentsByPost[action.payload.postId] = action.payload.comments;
       })
       .addCase(addComment.fulfilled, (state, action) => {
+        state.error = null;
+        if (action.payload.message) {
+          state.info = action.payload.message;
+        }
         const { comment, post } = action.payload;
         const list = state.commentsByPost[post.id] || [];
         state.commentsByPost[post.id] = [...list, comment];
@@ -255,8 +273,18 @@ const feedSlice = createSlice({
             : item,
         );
       })
+      .addCase(addComment.rejected, (state, action) => {
+        state.error =
+          action.payload?.message || action.payload || 'Failed to add comment';
+      })
       .addCase(reportPost.fulfilled, (state, action) => {
         state.info = action.payload.message;
+        if (action.payload.moderation?.hidden) {
+          const postId = action.meta.arg.postId;
+          state.items = state.items.filter(
+            (item) => !(item.itemType === 'post' && item.post?.id === postId),
+          );
+        }
       })
       .addCase(likeReel.fulfilled, (state, action) => {
         const reel = action.payload.reel;

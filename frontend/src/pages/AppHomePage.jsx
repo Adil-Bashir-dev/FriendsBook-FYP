@@ -49,11 +49,20 @@ function AppHomePage() {
   const onCreate = async (event) => {
     event.preventDefault();
     dispatch(clearFeedMessages());
+    let result;
     if (composerMode === 'post') {
-      await dispatch(createPost({ content, files }));
+      result = await dispatch(createPost({ content, files }));
     } else {
-      await dispatch(createReel({ caption: reelCaption, file: reelFile }));
+      result = await dispatch(createReel({ caption: reelCaption, file: reelFile }));
     }
+
+    // D6=A: keep draft on reject so the user can edit and resubmit
+    const rejected =
+      createPost.rejected.match(result) || createReel.rejected.match(result);
+    if (rejected) {
+      return;
+    }
+
     setContent('');
     setFiles([]);
     setReelFile(null);
@@ -353,7 +362,12 @@ function AppHomePage() {
                     e.preventDefault();
                     const text = commentDrafts[post.id]?.trim();
                     if (!text) return;
-                    await dispatch(addComment({ postId: post.id, content: text }));
+                    const result = await dispatch(
+                      addComment({ postId: post.id, content: text }),
+                    );
+                    if (addComment.rejected.match(result)) {
+                      return;
+                    }
                     setCommentDrafts((prev) => ({ ...prev, [post.id]: '' }));
                     dispatch(loadComments(post.id));
                   }}

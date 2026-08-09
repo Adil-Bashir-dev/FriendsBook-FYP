@@ -56,7 +56,30 @@ export class PostsService {
       );
     }
 
-    const media = await this.mediaService.saveUploads(files || [], {
+    const incoming = files || [];
+    // D4=C: block video posts before upload/persist (no unmoderated video)
+    const hasVideoUpload = incoming.some((f) =>
+      (f.mimetype || '').startsWith('video/'),
+    );
+    if (hasVideoUpload) {
+      const blocked = await this.moderationService.evaluateForPublish({
+        contentType: 'video',
+        text,
+        hasVideo: true,
+      });
+      throw new BadRequestException({
+        message: blocked.message,
+        moderation: {
+          outcome: blocked.outcome,
+          verdict: blocked.verdict,
+          reason: blocked.reason,
+          queueId: blocked.queueId,
+          videoBlocked: true,
+        },
+      });
+    }
+
+    const media = await this.mediaService.saveUploads(incoming, {
       allowImages: true,
       allowVideo: true,
     });
@@ -97,16 +120,63 @@ export class PostsService {
           ? PostMediaType.IMAGE
           : PostMediaType.NONE;
 
-    await this.moderationService.moderateContent({
-      contentType: 'post',
+    const mediaUrls = media.map((m) => m.url);
+    const decision = await this.moderationService.evaluateForPublish({
+      contentType:
+        mediaType === PostMediaType.IMAGE
+          ? 'image'
+          : mediaType === PostMediaType.VIDEO
+            ? 'video'
+            : 'post',
       text,
-      mediaUrls: media.map((m) => m.url),
+      mediaUrls,
+      hasVideo: mediaType === PostMediaType.VIDEO,
     });
+
+    if (decision.outcome === 'REJECT') {
+      throw new BadRequestException({
+        message: decision.message,
+        moderation: {
+          outcome: decision.outcome,
+          verdict: decision.verdict,
+          reason: decision.reason,
+          queueId: decision.queueId,
+        },
+      });
+    }
+
+    if (decision.outcome === 'HOLD_PENDING') {
+      const pending = await this.postModel.create({
+        authorId: new Types.ObjectId(authorId),
+        content: text,
+        mediaUrls,
+        mediaType,
+        likes: [],
+        dislikes: [],
+        commentCount: 0,
+        isDeleted: false,
+        status: PostStatus.PENDING_MODERATION,
+      });
+      await this.moderationService.attachContentId(
+        decision.queueId,
+        pending._id.toString(),
+      );
+      return {
+        message: decision.message,
+        moderation: {
+          outcome: decision.outcome,
+          verdict: decision.verdict,
+          reason: decision.reason,
+          queueId: decision.queueId,
+        },
+        post: await this.toPostDto(pending, authorId),
+      };
+    }
 
     const created = await this.postModel.create({
       authorId: new Types.ObjectId(authorId),
       content: text,
-      mediaUrls: media.map((m) => m.url),
+      mediaUrls,
       mediaType,
       likes: [],
       dislikes: [],
@@ -114,6 +184,10 @@ export class PostsService {
       isDeleted: false,
       status: PostStatus.PUBLISHED,
     });
+    await this.moderationService.attachContentId(
+      decision.queueId,
+      created._id.toString(),
+    );
 
     const dto = await this.toPostDto(created, authorId);
     const audience = await this.friendsService.getContentAudienceIds(authorId);
@@ -122,7 +196,16 @@ export class PostsService {
       post: dto,
     });
 
-    return { message: 'Post published successfully', post: dto };
+    return {
+      message: 'Post published successfully',
+      moderation: {
+        outcome: decision.outcome,
+        verdict: decision.verdict,
+        reason: decision.reason,
+        queueId: decision.queueId,
+      },
+      post: dto,
+    };
   }
 
   async softDeletePost(userId: string, postId: string) {
@@ -227,10 +310,27 @@ export class PostsService {
       throw new BadRequestException('Comment cannot be empty.');
     }
 
-    await this.moderationService.moderateContent({
+    const decision = await this.moderationService.evaluateForPublish({
       contentType: 'comment',
       text,
     });
+
+    // D8=A: no comment status — only insert when SAFE/PUBLISH.
+    // D2=A: unavailable → do not insert (fail closed without pending comment).
+    if (decision.outcome !== 'PUBLISH') {
+      throw new BadRequestException({
+        message:
+          decision.outcome === 'HOLD_PENDING'
+            ? 'Comment moderation is temporarily unavailable. Please try again shortly.'
+            : decision.message,
+        moderation: {
+          outcome: decision.outcome,
+          verdict: decision.verdict,
+          reason: decision.reason,
+          queueId: decision.queueId,
+        },
+      });
+    }
 
     const created = await this.commentModel.create({
       postId: post._id,
@@ -238,6 +338,10 @@ export class PostsService {
       content: text,
       isDeleted: false,
     });
+    await this.moderationService.attachContentId(
+      decision.queueId,
+      created._id.toString(),
+    );
 
     post.commentCount += 1;
     await post.save();
@@ -252,6 +356,12 @@ export class PostsService {
     const author = await this.usersService.findById(userId);
     return {
       message: 'Comment published.',
+      moderation: {
+        outcome: decision.outcome,
+        verdict: decision.verdict,
+        reason: decision.reason,
+        queueId: decision.queueId,
+      },
       comment: {
         id: created._id.toString(),
         postId: postId,
@@ -278,8 +388,27 @@ export class PostsService {
       status: 'RECORDED',
     });
 
+    const { decision, hidden } = await this.moderationService.rescanReportedPost(
+      {
+        postId,
+        text: post.content,
+        mediaUrls: post.mediaUrls,
+        mediaType: post.mediaType,
+        reporterReason: reason.trim(),
+      },
+    );
+
     return {
-      message: 'Thank you, your report has been submitted.',
+      message: hidden
+        ? 'Thank you, your report has been submitted. The post was removed after AI re-scan.'
+        : 'Thank you, your report has been submitted.',
+      moderation: {
+        outcome: decision.outcome,
+        verdict: decision.verdict,
+        reason: decision.reason,
+        queueId: decision.queueId,
+        hidden,
+      },
     };
   }
 

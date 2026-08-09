@@ -9,7 +9,7 @@ export enum PostMediaType {
   VIDEO = 'video',
 }
 
-/** PDL statuses; M4 pass-through publishes as PUBLISHED (D10=A). */
+/** PDL statuses; M5 AI gate publishes SAFE as PUBLISHED, else PENDING_MODERATION. */
 export enum PostStatus {
   PENDING_MODERATION = 'PENDING_MODERATION',
   NEEDS_REVIEW = 'NEEDS_REVIEW',

@@ -27,13 +27,16 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    const message =
-      data?.message ||
-      (Array.isArray(data?.message) ? data.message.join(', ') : null) ||
-      'Request failed';
-    const error = new Error(Array.isArray(message) ? message.join(', ') : message);
+    const rawMessage = data?.message;
+    const message = Array.isArray(rawMessage)
+      ? rawMessage.join(', ')
+      : typeof rawMessage === 'object' && rawMessage !== null
+        ? rawMessage.message || 'Request failed'
+        : rawMessage || 'Request failed';
+    const error = new Error(message);
     error.status = response.status;
     error.data = data;
+    error.moderation = data?.moderation || rawMessage?.moderation || null;
     throw error;
   }
 
@@ -79,9 +82,15 @@ export const feedApi = {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw Object.assign(new Error(data.message || 'Failed to create post'), {
+      const raw = data?.message;
+      const message =
+        typeof raw === 'object' && raw !== null
+          ? raw.message || 'Failed to create post'
+          : raw || 'Failed to create post';
+      throw Object.assign(new Error(message), {
         status: response.status,
         data,
+        moderation: data?.moderation || raw?.moderation || null,
       });
     }
     return data;
@@ -97,13 +106,21 @@ export const feedApi = {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw Object.assign(new Error(data.message || 'Failed to create reel'), {
+      const raw = data?.message;
+      const message =
+        typeof raw === 'object' && raw !== null
+          ? raw.message || 'Failed to create reel'
+          : raw || 'Failed to create reel';
+      throw Object.assign(new Error(message), {
         status: response.status,
         data,
+        moderation: data?.moderation || raw?.moderation || null,
       });
     }
     return data;
   },
+  getModerationStatus: (contentId, accessToken) =>
+    request(`/moderation/status/${contentId}`, { accessToken }),
   likePost: (postId, accessToken) =>
     request(`/posts/${postId}/like`, { method: 'POST', accessToken }),
   dislikePost: (postId, accessToken) =>

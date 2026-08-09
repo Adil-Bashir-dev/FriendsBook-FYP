@@ -27,6 +27,11 @@ describe('PostsService', () => {
   let commentModel: { create: jest.Mock; find: jest.Mock };
   let reportModel: { create: jest.Mock };
   let mediaService: { saveUploads: jest.Mock };
+  let moderationService: {
+    evaluateForPublish: jest.Mock;
+    attachContentId: jest.Mock;
+    rescanReportedPost: jest.Mock;
+  };
   let notificationsService: { createNotification: jest.Mock };
   let notificationsGateway: { emitToUsers: jest.Mock };
   let friendsService: {
@@ -47,6 +52,26 @@ describe('PostsService', () => {
     };
     reportModel = { create: jest.fn() };
     mediaService = { saveUploads: jest.fn().mockResolvedValue([]) };
+    moderationService = {
+      evaluateForPublish: jest.fn().mockResolvedValue({
+        outcome: 'PUBLISH',
+        verdict: 'SAFE',
+        confidenceScore: 98,
+        reason: 'ok',
+        message: 'Content published successfully',
+        queueId: new Types.ObjectId().toString(),
+      }),
+      attachContentId: jest.fn().mockResolvedValue(undefined),
+      rescanReportedPost: jest.fn().mockResolvedValue({
+        decision: {
+          outcome: 'PUBLISH',
+          verdict: 'SAFE',
+          reason: 'ok',
+          queueId: new Types.ObjectId().toString(),
+        },
+        hidden: false,
+      }),
+    };
     notificationsService = { createNotification: jest.fn() };
     notificationsGateway = { emitToUsers: jest.fn() };
     friendsService = {
@@ -75,12 +100,7 @@ describe('PostsService', () => {
         { provide: UsersService, useValue: usersService },
         { provide: FriendsService, useValue: friendsService },
         { provide: MediaService, useValue: mediaService },
-        {
-          provide: ModerationService,
-          useValue: {
-            moderateContent: jest.fn().mockResolvedValue({ verdict: 'SAFE' }),
-          },
-        },
+        { provide: ModerationService, useValue: moderationService },
         { provide: NotificationsService, useValue: notificationsService },
         { provide: NotificationsGateway, useValue: notificationsGateway },
       ],
@@ -163,10 +183,13 @@ describe('PostsService', () => {
     );
   });
 
-  it('records a report for another user post', async () => {
+  it('records a report and triggers AI re-scan (D7)', async () => {
     const doc = {
       _id: new Types.ObjectId(postId),
       authorId: new Types.ObjectId(otherId),
+      content: 'Hello',
+      mediaUrls: [],
+      mediaType: PostMediaType.NONE,
       isDeleted: false,
       status: PostStatus.PUBLISHED,
     };
@@ -175,5 +198,77 @@ describe('PostsService', () => {
     const result = await service.reportPost(userId, postId, 'Spam content here');
     expect(result.message).toMatch(/submitted/i);
     expect(reportModel.create).toHaveBeenCalled();
+    expect(moderationService.rescanReportedPost).toHaveBeenCalled();
+  });
+
+  it('rejects unsafe posts without creating a Post document (D6)', async () => {
+    moderationService.evaluateForPublish.mockResolvedValue({
+      outcome: 'REJECT',
+      verdict: 'UNSAFE',
+      confidenceScore: 95,
+      reason: 'unsafe',
+      message: 'Your content was flagged and could not be posted.',
+      queueId: new Types.ObjectId().toString(),
+    });
+
+    await expect(service.createPost(userId, 'bad', [])).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(postModel.create).not.toHaveBeenCalled();
+    expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
+  });
+
+  it('holds pending posts as PENDING_MODERATION without feed emit (D2)', async () => {
+    const queueId = new Types.ObjectId().toString();
+    moderationService.evaluateForPublish.mockResolvedValue({
+      outcome: 'HOLD_PENDING',
+      verdict: null,
+      confidenceScore: null,
+      reason: 'timeout',
+      message: 'Your content is under review and will be published shortly.',
+      queueId,
+    });
+    const pending = {
+      _id: new Types.ObjectId(postId),
+      authorId: new Types.ObjectId(userId),
+      content: 'Hello',
+      mediaUrls: [],
+      mediaType: PostMediaType.NONE,
+      likes: [],
+      dislikes: [],
+      commentCount: 0,
+      isDeleted: false,
+      status: PostStatus.PENDING_MODERATION,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    postModel.create.mockResolvedValue(pending);
+
+    const result = await service.createPost(userId, 'Hello', []);
+    expect(result.post.status).toBe(PostStatus.PENDING_MODERATION);
+    expect(result.moderation.outcome).toBe('HOLD_PENDING');
+    expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
+    expect(moderationService.attachContentId).toHaveBeenCalledWith(
+      queueId,
+      postId,
+    );
+  });
+
+  it('blocks video posts before upload (D4)', async () => {
+    moderationService.evaluateForPublish.mockResolvedValue({
+      outcome: 'REJECT',
+      verdict: 'UNSAFE',
+      reason: 'video blocked',
+      message: 'Video moderation is not available yet.',
+      queueId: new Types.ObjectId().toString(),
+      videoBlocked: true,
+    });
+
+    await expect(
+      service.createPost(userId, 'clip', [
+        { mimetype: 'video/mp4', originalname: 'a.mp4' } as Express.Multer.File,
+      ]),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mediaService.saveUploads).not.toHaveBeenCalled();
   });
 });

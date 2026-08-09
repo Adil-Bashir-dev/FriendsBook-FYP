@@ -1,28 +1,387 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import {
+  AI_MODERATION_PROVIDER_TOKEN,
+  DEFAULT_MODERATION_CONFIDENCE_THRESHOLD,
+  DEFAULT_MODERATION_TIMEOUT_MS,
+} from '../../common/constants/moderation.constants';
+import { Post, PostDocument, PostStatus } from '../posts/schemas/post.schema';
+import { Reel, ReelDocument, ReelStatus } from '../reels/schemas/reel.schema';
+import type {
+  AiModerationCheckInput,
+  AiModerationProvider,
+} from './providers/ai-moderation.provider';
+import {
+  ModerationContentType,
+  ModerationFlaggedBy,
+  ModerationQueue,
+  ModerationQueueDocument,
+  ModerationQueueStatus,
+  ModerationVerdict,
+} from './schemas/moderation-queue.schema';
 
-export type ModerationVerdict = 'SAFE' | 'UNSAFE' | 'LOW_CONFIDENCE' | 'UNAVAILABLE';
+export type ModerationOutcome = 'PUBLISH' | 'REJECT' | 'HOLD_PENDING';
 
-export type ModerationResult = {
-  verdict: ModerationVerdict;
-  confidenceScore: number;
+export type ModerationDecision = {
+  outcome: ModerationOutcome;
+  /** Raw provider verdict when available (LOW_CONFIDENCE kept for audit). */
+  verdict: ModerationVerdict | null;
+  confidenceScore: number | null;
   reason: string;
+  message: string;
+  queueId: string | null;
+  /** True when video moderation is not available (D4=C). */
+  videoBlocked?: boolean;
 };
 
-/**
- * M4 pass-through moderation (D1=A).
- * Always returns SAFE so content can publish. Real AI integration is M5.
- */
 @Injectable()
 export class ModerationService {
-  async moderateContent(_input: {
+  private readonly timeoutMs: number;
+  private readonly confidenceThreshold: number;
+
+  constructor(
+    @Inject(AI_MODERATION_PROVIDER_TOKEN)
+    private readonly provider: AiModerationProvider,
+    @InjectModel(ModerationQueue.name)
+    private readonly queueModel: Model<ModerationQueueDocument>,
+    @InjectModel(Post.name)
+    private readonly postModel: Model<PostDocument>,
+    @InjectModel(Reel.name)
+    private readonly reelModel: Model<ReelDocument>,
+    private readonly configService: ConfigService,
+  ) {
+    this.timeoutMs =
+      this.configService.get<number>('moderation.timeoutMs') ??
+      DEFAULT_MODERATION_TIMEOUT_MS;
+    this.confidenceThreshold =
+      this.configService.get<number>('moderation.confidenceThreshold') ??
+      DEFAULT_MODERATION_CONFIDENCE_THRESHOLD;
+  }
+
+  /**
+   * Legacy pass-through-compatible entry used by older call sites.
+   * Prefer evaluateForPublish / evaluateAndRecord in M5.
+   */
+  async moderateContent(input: {
     contentType: 'post' | 'comment' | 'image' | 'reel' | 'video';
     text?: string;
     mediaUrls?: string[];
-  }): Promise<ModerationResult> {
+  }) {
+    const decision = await this.evaluateForPublish({
+      ...input,
+      hasVideo: input.contentType === 'reel' || input.contentType === 'video',
+      flaggedBy: ModerationFlaggedBy.AI,
+    });
     return {
-      verdict: 'SAFE',
-      confidenceScore: 100,
-      reason: 'M4 pass-through moderation (AI deferred to M5)',
+      verdict:
+        decision.outcome === 'PUBLISH'
+          ? 'SAFE'
+          : decision.outcome === 'HOLD_PENDING'
+            ? 'UNAVAILABLE'
+            : 'UNSAFE',
+      confidenceScore: decision.confidenceScore ?? 0,
+      reason: decision.reason,
     };
+  }
+
+  /**
+   * Run provider (with timeout), map LOW_CONFIDENCE → reject (D5),
+   * persist ModerationQueue audit row (D14), return publish decision.
+   */
+  async evaluateForPublish(input: {
+    contentType: 'post' | 'comment' | 'image' | 'reel' | 'video';
+    text?: string;
+    mediaUrls?: string[];
+    hasVideo?: boolean;
+    contentId?: string;
+    flaggedBy?: ModerationFlaggedBy;
+  }): Promise<ModerationDecision> {
+    // D4=C: block reel / video publishing — no unmoderated video
+    if (
+      input.contentType === 'reel' ||
+      input.contentType === 'video' ||
+      input.hasVideo
+    ) {
+      const queue = await this.queueModel.create({
+        contentId: input.contentId
+          ? new Types.ObjectId(input.contentId)
+          : undefined,
+        contentType:
+          input.contentType === 'comment'
+            ? ModerationContentType.COMMENT
+            : input.contentType === 'image'
+              ? ModerationContentType.IMAGE
+              : ModerationContentType.REEL,
+        contentUrl: input.mediaUrls?.[0],
+        verdict: ModerationVerdict.UNSAFE,
+        confidenceScore: 100,
+        status: ModerationQueueStatus.COMPLETED,
+        flaggedBy: input.flaggedBy ?? ModerationFlaggedBy.AI,
+        reason:
+          'Video moderation is not available in M5; publishing blocked (D4=C)',
+      });
+      return {
+        outcome: 'REJECT',
+        verdict: ModerationVerdict.UNSAFE,
+        confidenceScore: 100,
+        reason: queue.reason,
+        message:
+          'Video moderation is not available yet. Reel/video publishing is blocked until a video-capable provider is configured.',
+        queueId: queue._id.toString(),
+        videoBlocked: true,
+      };
+    }
+
+    const checkInput: AiModerationCheckInput = {
+      contentType: input.contentType,
+      text: input.text,
+      mediaUrls: input.mediaUrls,
+      hasVideo: false,
+    };
+
+    const providerResult = await this.runProviderWithTimeout(checkInput);
+
+    if (providerResult.status === 'API_UNAVAILABLE') {
+      const queue = await this.queueModel.create({
+        contentId: input.contentId
+          ? new Types.ObjectId(input.contentId)
+          : undefined,
+        contentType: this.toContentType(input.contentType),
+        contentUrl: input.mediaUrls?.[0],
+        status: ModerationQueueStatus.PENDING,
+        flaggedBy: input.flaggedBy ?? ModerationFlaggedBy.AI,
+        reason: providerResult.reason,
+      });
+      return {
+        outcome: 'HOLD_PENDING',
+        verdict: null,
+        confidenceScore: null,
+        reason: providerResult.reason,
+        message:
+          'Your content is under review and will be published shortly.',
+        queueId: queue._id.toString(),
+      };
+    }
+
+    let verdict = providerResult.verdict as ModerationVerdict;
+    let confidence = providerResult.confidenceScore;
+    let reason = providerResult.reason;
+
+    // Map provider LOW_CONFIDENCE below threshold → reject path (D5=C, D13=A)
+    const treatAsUnsafe =
+      verdict === ModerationVerdict.UNSAFE ||
+      verdict === ModerationVerdict.LOW_CONFIDENCE ||
+      (typeof confidence === 'number' &&
+        confidence < this.confidenceThreshold);
+
+    if (treatAsUnsafe) {
+      if (verdict === ModerationVerdict.SAFE) {
+        verdict = ModerationVerdict.LOW_CONFIDENCE;
+      }
+      const queue = await this.queueModel.create({
+        contentId: input.contentId
+          ? new Types.ObjectId(input.contentId)
+          : undefined,
+        contentType: this.toContentType(input.contentType),
+        contentUrl: input.mediaUrls?.join(',') || undefined,
+        verdict,
+        confidenceScore: confidence,
+        status: ModerationQueueStatus.COMPLETED,
+        flaggedBy: input.flaggedBy ?? ModerationFlaggedBy.AI,
+        reason:
+          verdict === ModerationVerdict.LOW_CONFIDENCE
+            ? `${reason} (treated as rejected: confidence < ${this.confidenceThreshold})`
+            : reason,
+      });
+      return {
+        outcome: 'REJECT',
+        verdict,
+        confidenceScore: confidence,
+        reason: queue.reason,
+        message:
+          'Your content was flagged and could not be posted. Please review our community guidelines.',
+        queueId: queue._id.toString(),
+      };
+    }
+
+    const queue = await this.queueModel.create({
+      contentId: input.contentId
+        ? new Types.ObjectId(input.contentId)
+        : undefined,
+      contentType: this.toContentType(input.contentType),
+      contentUrl: input.mediaUrls?.[0],
+      verdict: ModerationVerdict.SAFE,
+      confidenceScore: confidence,
+      status: ModerationQueueStatus.COMPLETED,
+      flaggedBy: input.flaggedBy ?? ModerationFlaggedBy.AI,
+      reason,
+    });
+
+    return {
+      outcome: 'PUBLISH',
+      verdict: ModerationVerdict.SAFE,
+      confidenceScore: confidence,
+      reason,
+      message: 'Content published successfully',
+      queueId: queue._id.toString(),
+    };
+  }
+
+  /**
+   * Attach contentId to an existing queue row after a pending post is created.
+   */
+  async attachContentId(queueId: string | null, contentId: string) {
+    if (!queueId || !Types.ObjectId.isValid(queueId)) return;
+    await this.queueModel
+      .updateOne(
+        { _id: new Types.ObjectId(queueId) },
+        { $set: { contentId: new Types.ObjectId(contentId) } },
+      )
+      .exec();
+  }
+
+  async recordSafeForContent(params: {
+    contentId: string;
+    contentType: ModerationContentType;
+    confidenceScore: number;
+    reason: string;
+  }) {
+    return this.queueModel.create({
+      contentId: new Types.ObjectId(params.contentId),
+      contentType: params.contentType,
+      verdict: ModerationVerdict.SAFE,
+      confidenceScore: params.confidenceScore,
+      status: ModerationQueueStatus.COMPLETED,
+      flaggedBy: ModerationFlaggedBy.AI,
+      reason: params.reason,
+    });
+  }
+
+  /**
+   * Report re-scan (D7=A): queue + AI check; UNSAFE → soft-hide post.
+   */
+  async rescanReportedPost(params: {
+    postId: string;
+    text: string;
+    mediaUrls: string[];
+    mediaType: string;
+    reporterReason: string;
+  }) {
+    const hasVideo = params.mediaType === 'video';
+    const decision = await this.evaluateForPublish({
+      contentType: hasVideo ? 'video' : 'post',
+      text: params.text,
+      mediaUrls: params.mediaUrls,
+      hasVideo,
+      contentId: params.postId,
+      flaggedBy: ModerationFlaggedBy.USER,
+    });
+
+    // Ensure report reason is retained on the latest queue item
+    if (decision.queueId) {
+      await this.queueModel
+        .updateOne(
+          { _id: new Types.ObjectId(decision.queueId) },
+          {
+            $set: {
+              reason: `${params.reporterReason} | ${decision.reason}`,
+              flaggedBy: ModerationFlaggedBy.USER,
+            },
+          },
+        )
+        .exec();
+    }
+
+    let hidden = false;
+    if (decision.outcome === 'REJECT') {
+      await this.postModel
+        .updateOne(
+          { _id: new Types.ObjectId(params.postId) },
+          { $set: { isDeleted: true } },
+        )
+        .exec();
+      hidden = true;
+    }
+
+    return { decision, hidden };
+  }
+
+  async getStatusForUser(contentId: string, userId: string) {
+    if (!Types.ObjectId.isValid(contentId)) {
+      throw new NotFoundException('Content not found.');
+    }
+
+    const post = await this.postModel.findById(contentId).exec();
+    const reel = post
+      ? null
+      : await this.reelModel.findById(contentId).exec();
+
+    if (!post && !reel) {
+      throw new NotFoundException('Content not found.');
+    }
+
+    const ownerId = (post ?? reel)!.authorId.toString();
+    if (ownerId !== userId) {
+      throw new ForbiddenException(
+        'You can only view moderation status for your own content.',
+      );
+    }
+
+    const latest = await this.queueModel
+      .findOne({ contentId: new Types.ObjectId(contentId) })
+      .sort({ createdAt: -1 })
+      .exec();
+
+    return {
+      contentId,
+      contentType: post ? 'post' : 'reel',
+      contentStatus: post ? post.status : reel!.status,
+      isDeleted: post ? post.isDeleted : reel!.isDeleted,
+      moderation: latest
+        ? {
+            queueId: latest._id.toString(),
+            status: latest.status,
+            verdict: latest.verdict ?? null,
+            confidenceScore: latest.confidenceScore ?? null,
+            reason: latest.reason,
+            flaggedBy: latest.flaggedBy,
+            createdAt: latest.createdAt,
+          }
+        : null,
+    };
+  }
+
+  private toContentType(
+    type: 'post' | 'comment' | 'image' | 'reel' | 'video',
+  ): ModerationContentType {
+    if (type === 'comment') return ModerationContentType.COMMENT;
+    if (type === 'image') return ModerationContentType.IMAGE;
+    if (type === 'reel' || type === 'video') return ModerationContentType.REEL;
+    return ModerationContentType.POST;
+  }
+
+  private async runProviderWithTimeout(input: AiModerationCheckInput) {
+    try {
+      return await Promise.race([
+        this.provider.check(input),
+        new Promise<never>((_, reject) => {
+          setTimeout(() => {
+            reject(new Error('AI_MODERATION_TIMEOUT'));
+          }, this.timeoutMs);
+        }),
+      ]);
+    } catch {
+      return {
+        status: 'API_UNAVAILABLE' as const,
+        reason: `AI moderation timed out or failed after ${this.timeoutMs}ms`,
+      };
+    }
   }
 }

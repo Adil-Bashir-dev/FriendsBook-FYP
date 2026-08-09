@@ -7,9 +7,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { VIDEO_MAX_DURATION_SECONDS } from '../../common/constants/content.constants';
 import { FriendsService } from '../friends/friends.service';
-import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
-import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { UsersService } from '../users/users.service';
 import { Reel, ReelDocument, ReelStatus } from './schemas/reel.schema';
 
@@ -19,9 +17,7 @@ export class ReelsService {
     @InjectModel(Reel.name) private readonly reelModel: Model<ReelDocument>,
     private readonly usersService: UsersService,
     private readonly friendsService: FriendsService,
-    private readonly mediaService: MediaService,
     private readonly moderationService: ModerationService,
-    private readonly notificationsGateway: NotificationsGateway,
   ) {}
 
   async createReel(
@@ -43,35 +39,22 @@ export class ReelsService {
       );
     }
 
-    const [media] = await this.mediaService.saveUploads([file], {
-      allowImages: false,
-      allowVideo: true,
-    });
-
-    await this.moderationService.moderateContent({
+    // D4=C: block before persist — no unmoderated video publishing
+    const blocked = await this.moderationService.evaluateForPublish({
       contentType: 'reel',
       text: caption,
-      mediaUrls: [media.url],
+      hasVideo: true,
     });
-
-    const created = await this.reelModel.create({
-      authorId: new Types.ObjectId(authorId),
-      caption: (caption || '').trim(),
-      videoUrl: media.url,
-      likes: [],
-      views: 0,
-      isDeleted: false,
-      status: ReelStatus.PUBLISHED,
+    throw new BadRequestException({
+      message: blocked.message,
+      moderation: {
+        outcome: blocked.outcome,
+        verdict: blocked.verdict,
+        reason: blocked.reason,
+        queueId: blocked.queueId,
+        videoBlocked: true,
+      },
     });
-
-    const dto = await this.toReelDto(created, authorId);
-    const audience = await this.friendsService.getContentAudienceIds(authorId);
-    this.notificationsGateway.emitToUsers(audience, 'feed:new_post', {
-      itemType: 'reel',
-      reel: dto,
-    });
-
-    return { message: 'Reel published successfully', reel: dto };
   }
 
   async listReels(viewerId: string, limit = 20, skip = 0) {
