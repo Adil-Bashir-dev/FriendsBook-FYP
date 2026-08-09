@@ -1,0 +1,116 @@
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
+import {
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  WebSocketGateway,
+  WebSocketServer,
+} from '@nestjs/websockets';
+import { Server, Socket } from 'socket.io';
+
+type JwtPayload = {
+  sub: string;
+  email?: string;
+  role?: string;
+};
+
+@WebSocketGateway({
+  cors: {
+    origin: true,
+    credentials: true,
+  },
+})
+export class NotificationsGateway
+  implements OnGatewayConnection, OnGatewayDisconnect
+{
+  private readonly logger = new Logger(NotificationsGateway.name);
+
+  /** userId -> set of connected socket ids */
+  private readonly socketsByUser = new Map<string, Set<string>>();
+
+  @WebSocketServer()
+  server!: Server;
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  async handleConnection(client: Socket) {
+    try {
+      const token = this.extractToken(client);
+      if (!token) {
+        client.disconnect(true);
+        return;
+      }
+
+      const secret = this.configService.get<string>('jwt.accessSecret');
+      if (!secret) {
+        client.disconnect(true);
+        return;
+      }
+
+      const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
+        secret,
+      });
+      const userId = payload.sub;
+      if (!userId) {
+        client.disconnect(true);
+        return;
+      }
+
+      client.data.userId = userId;
+      const existing = this.socketsByUser.get(userId) ?? new Set<string>();
+      existing.add(client.id);
+      this.socketsByUser.set(userId, existing);
+      void client.join(this.userRoom(userId));
+    } catch {
+      this.logger.debug(`Socket auth failed for ${client.id}`);
+      client.disconnect(true);
+    }
+  }
+
+  handleDisconnect(client: Socket) {
+    const userId = client.data?.userId as string | undefined;
+    if (!userId) return;
+    const set = this.socketsByUser.get(userId);
+    if (!set) return;
+    set.delete(client.id);
+    if (set.size === 0) {
+      this.socketsByUser.delete(userId);
+    }
+  }
+
+  isUserOnline(userId: string): boolean {
+    const set = this.socketsByUser.get(userId);
+    return !!set && set.size > 0;
+  }
+
+  emitNotificationNew(userId: string, payload: unknown) {
+    this.server.to(this.userRoom(userId)).emit('notification:new', payload);
+  }
+
+  private userRoom(userId: string) {
+    return `user:${userId}`;
+  }
+
+  private extractToken(client: Socket): string | null {
+    const authToken = client.handshake.auth?.token;
+    if (typeof authToken === 'string' && authToken.trim()) {
+      return authToken.trim();
+    }
+
+    const header = client.handshake.headers.authorization;
+    if (typeof header === 'string' && header.startsWith('Bearer ')) {
+      return header.slice(7).trim();
+    }
+
+    const queryToken = client.handshake.query?.token;
+    if (typeof queryToken === 'string' && queryToken.trim()) {
+      return queryToken.trim();
+    }
+
+    return null;
+  }
+}

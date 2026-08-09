@@ -55,6 +55,17 @@ export const authApi = {
   me: (accessToken) => request('/users/me', { accessToken }),
 };
 
+export const notificationsApi = {
+  list: (accessToken, { limit = 50, skip = 0 } = {}) =>
+    request(`/notifications?limit=${limit}&skip=${skip}`, { accessToken }),
+  markRead: (id, accessToken) =>
+    request(`/notifications/${id}/read`, { method: 'PATCH', accessToken }),
+  markAllRead: (accessToken) =>
+    request('/notifications/read-all', { method: 'PATCH', accessToken }),
+  clearAll: (accessToken) =>
+    request('/notifications', { method: 'DELETE', accessToken }),
+};
+
 export const friendsApi = {
   searchUsers: (q, accessToken) =>
     request(`/users/search?q=${encodeURIComponent(q)}`, { accessToken }),

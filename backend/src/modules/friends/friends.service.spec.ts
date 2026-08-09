@@ -6,6 +6,7 @@ import {
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
+import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { FriendsService } from './friends.service';
 import { Follow } from './schemas/follow.schema';
@@ -40,6 +41,9 @@ describe('FriendsService', () => {
     findByIds: jest.Mock;
     toPublicUser: jest.Mock;
   };
+  let notificationsService: {
+    createNotification: jest.Mock;
+  };
 
   beforeEach(async () => {
     friendRequestModel = {
@@ -63,12 +67,12 @@ describe('FriendsService', () => {
     };
 
     usersService = {
-      findById: jest.fn().mockResolvedValue({
-        _id: new Types.ObjectId(receiverId),
-        fullName: 'Receiver',
-        email: 'receiver@example.com',
+      findById: jest.fn().mockImplementation(async (id: string) => ({
+        _id: new Types.ObjectId(id),
+        fullName: id === senderId ? 'Sender' : 'Receiver',
+        email: `${id}@example.com`,
         isActive: true,
-      }),
+      })),
       findByIds: jest.fn().mockResolvedValue([]),
       toPublicUser: jest.fn().mockImplementation((u) => ({
         id: u._id.toString(),
@@ -77,12 +81,17 @@ describe('FriendsService', () => {
       })),
     };
 
+    notificationsService = {
+      createNotification: jest.fn().mockResolvedValue({ id: 'n1' }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FriendsService,
         { provide: getModelToken(FriendRequest.name), useValue: friendRequestModel },
         { provide: getModelToken(Follow.name), useValue: followModel },
         { provide: UsersService, useValue: usersService },
+        { provide: NotificationsService, useValue: notificationsService },
       ],
     }).compile();
 
@@ -122,6 +131,13 @@ describe('FriendsService', () => {
     const result = await service.sendRequest(senderId, receiverId);
     expect(result.message).toBe('Friend request sent.');
     expect(friendRequestModel.create).toHaveBeenCalled();
+    expect(notificationsService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientId: receiverId,
+        actorId: senderId,
+        type: 'friend_request',
+      }),
+    );
   });
 
   it('allows only recipient to accept', async () => {
@@ -162,6 +178,13 @@ describe('FriendsService', () => {
     expect(result.message).toBe('Friend request accepted.');
     expect(requestDoc.status).toBe(FriendRequestStatus.ACCEPTED);
     expect(save).toHaveBeenCalled();
+    expect(notificationsService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientId: senderId,
+        actorId: receiverId,
+        type: 'friend_accept',
+      }),
+    );
   });
 
   it('deletes request on reject (UC-6.1)', async () => {
@@ -178,13 +201,30 @@ describe('FriendsService', () => {
 
     const result = await service.rejectRequest(receiverId, requestId);
     expect(result.message).toBe('Friend request declined.');
+    expect(notificationsService.createNotification).toHaveBeenCalled();
     expect(friendRequestModel.deleteOne).toHaveBeenCalled();
+    const notifyOrder =
+      notificationsService.createNotification.mock.invocationCallOrder[0];
+    const deleteOrder = friendRequestModel.deleteOne.mock.invocationCallOrder[0];
+    expect(notifyOrder).toBeLessThan(deleteOrder);
   });
 
   it('follows a user', async () => {
-    followModel.create.mockResolvedValue({});
+    followModel.create.mockResolvedValue({ _id: new Types.ObjectId() });
     const result = await service.follow(senderId, receiverId);
     expect(result.message).toBe('Now following user.');
+    expect(notificationsService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientId: receiverId,
+        actorId: senderId,
+        type: 'follow',
+      }),
+    );
+  });
+
+  it('does not notify on unfollow', async () => {
+    await service.unfollow(senderId, receiverId);
+    expect(notificationsService.createNotification).not.toHaveBeenCalled();
   });
 
   it('rejects self follow', async () => {

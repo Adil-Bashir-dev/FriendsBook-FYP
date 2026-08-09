@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import { FriendsController } from './friends.controller';
 import { FriendsService } from './friends.service';
@@ -16,6 +17,7 @@ import {
       { name: Follow.name, schema: FollowSchema },
     ]),
     forwardRef(() => UsersModule),
+    NotificationsModule,
   ],
   controllers: [FriendsController],
   providers: [FriendsService],

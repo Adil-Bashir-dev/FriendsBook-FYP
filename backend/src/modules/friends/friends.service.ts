@@ -8,6 +8,8 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { FRIEND_REQUEST_PENDING_EXPIRY_MS } from '../../common/constants/social.constants';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 import { UsersService } from '../users/users.service';
 import { Follow, FollowDocument } from './schemas/follow.schema';
 import {
@@ -24,6 +26,7 @@ export class FriendsService {
     @InjectModel(Follow.name)
     private readonly followModel: Model<FollowDocument>,
     private readonly usersService: UsersService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async sendRequest(senderId: string, receiverId: string) {
@@ -32,6 +35,7 @@ export class FriendsService {
     }
 
     const receiver = await this.requireActiveUser(receiverId);
+    const sender = await this.requireActiveUser(senderId);
 
     if (await this.areFriends(senderId, receiverId)) {
       throw new ConflictException('You are already friends.');
@@ -50,6 +54,14 @@ export class FriendsService {
       receiverId: new Types.ObjectId(receiverId),
       status: FriendRequestStatus.PENDING,
       expiresAt,
+    });
+
+    await this.notificationsService.createNotification({
+      recipientId: receiverId,
+      actorId: senderId,
+      type: NotificationType.FRIEND_REQUEST,
+      referenceId: created._id.toString(),
+      message: `${sender.fullName} sent you a friend request.`,
     });
 
     return {
@@ -76,6 +88,15 @@ export class FriendsService {
     request.expiresAt = undefined;
     await request.save();
 
+    const acceptor = await this.requireActiveUser(userId);
+    await this.notificationsService.createNotification({
+      recipientId: request.senderId.toString(),
+      actorId: userId,
+      type: NotificationType.FRIEND_ACCEPT,
+      referenceId: request._id.toString(),
+      message: `${acceptor.fullName} accepted your friend request.`,
+    });
+
     return {
       message: 'Friend request accepted.',
       request: this.toRequestDto(request),
@@ -90,7 +111,16 @@ export class FriendsService {
       throw new ForbiddenException('Only the recipient can decline this request.');
     }
 
-    // UC-6.1: decline removes the record
+    const decliner = await this.requireActiveUser(userId);
+    // Notify sender before deleting the FriendRequest (M2 UC-6.1 + M3 D5/D13)
+    await this.notificationsService.createNotification({
+      recipientId: request.senderId.toString(),
+      actorId: userId,
+      type: NotificationType.FRIEND_REQUEST,
+      referenceId: request._id.toString(),
+      message: `${decliner.fullName} declined your friend request.`,
+    });
+
     await this.friendRequestModel.deleteOne({ _id: request._id });
 
     return { message: 'Friend request declined.' };
@@ -181,11 +211,13 @@ export class FriendsService {
 
     await this.requireActiveUser(followingId);
 
+    let createdFollowId: string | undefined;
     try {
-      await this.followModel.create({
+      const created = await this.followModel.create({
         followerId: new Types.ObjectId(followerId),
         followingId: new Types.ObjectId(followingId),
       });
+      createdFollowId = created._id?.toString();
     } catch (error: unknown) {
       if (
         typeof error === 'object' &&
@@ -197,6 +229,15 @@ export class FriendsService {
       }
       throw error;
     }
+
+    const follower = await this.requireActiveUser(followerId);
+    await this.notificationsService.createNotification({
+      recipientId: followingId,
+      actorId: followerId,
+      type: NotificationType.FOLLOW,
+      referenceId: createdFollowId ?? followerId,
+      message: `${follower.fullName} started following you.`,
+    });
 
     return { message: 'Now following user.' };
   }
