@@ -26,6 +26,9 @@ export function connectAppSocket(accessToken, handlers = {}) {
     auth: { token: accessToken },
     transports: ['websocket', 'polling'],
     autoConnect: true,
+    reconnection: true,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 5000,
   });
 
   socket.on('notification:new', (payload) => {
@@ -40,7 +43,26 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('story:new', (payload) => {
     handlers.onStoryNew?.(payload);
   });
+  socket.on('chat:message', (payload) => {
+    handlers.onChatMessage?.(payload);
+  });
+  socket.on('chat:status', (payload) => {
+    handlers.onChatStatus?.(payload);
+  });
+  socket.on('chat:typing', (payload) => {
+    handlers.onChatTyping?.(payload);
+  });
+  socket.on('presence:update', (payload) => {
+    handlers.onPresenceUpdate?.(payload);
+  });
+  socket.on('connect', () => {
+    handlers.onSocketConnect?.(socket);
+  });
 
+  return socket;
+}
+
+export function getAppSocket() {
   return socket;
 }
 

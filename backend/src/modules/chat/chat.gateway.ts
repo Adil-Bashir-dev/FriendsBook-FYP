@@ -1,0 +1,149 @@
+import { Logger } from '@nestjs/common';
+import {
+  ConnectedSocket,
+  MessageBody,
+  SubscribeMessage,
+  WebSocketGateway,
+} from '@nestjs/websockets';
+import { Socket } from 'socket.io';
+import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { ChatService } from './chat.service';
+
+/**
+ * Chat realtime handlers on the shared Socket.io server (D16=A user rooms).
+ * Connection/auth remains on NotificationsGateway.
+ */
+@WebSocketGateway({
+  cors: {
+    origin: true,
+    credentials: true,
+  },
+})
+export class ChatGateway {
+  private readonly logger = new Logger(ChatGateway.name);
+
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly notificationsGateway: NotificationsGateway,
+  ) {}
+
+  private userId(client: Socket): string | null {
+    const id = client.data?.userId as string | undefined;
+    return id || null;
+  }
+
+  @SubscribeMessage('chat:send')
+  async onSend(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    body: {
+      conversationId?: string;
+      recipientId?: string;
+      content?: string;
+      imageUrl?: string;
+      clientMessageId?: string;
+    },
+  ) {
+    const senderId = this.userId(client);
+    if (!senderId) {
+      return { ok: false, error: 'Unauthorized' };
+    }
+    try {
+      const result = await this.chatService.sendMessage({
+        senderId,
+        conversationId: body?.conversationId,
+        recipientId: body?.recipientId,
+        content: body?.content,
+        imageUrl: body?.imageUrl,
+        clientMessageId: body?.clientMessageId,
+      });
+      return { ok: true, ...result };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to send message';
+      this.logger.debug(`chat:send failed: ${message}`);
+      return { ok: false, error: message };
+    }
+  }
+
+  @SubscribeMessage('chat:typing')
+  async onTyping(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    body: { conversationId?: string; isTyping?: boolean },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.conversationId) {
+      return { ok: false };
+    }
+    try {
+      const otherId = await this.chatService.getOtherParticipantId(
+        userId,
+        body.conversationId,
+      );
+      this.notificationsGateway.emitToUsers([otherId], 'chat:typing', {
+        conversationId: body.conversationId,
+        userId,
+        isTyping: !!body.isTyping,
+      });
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  @SubscribeMessage('chat:ack-seen')
+  async onAckSeen(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    body: { conversationId?: string; upToMessageId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.conversationId) {
+      return { ok: false, error: 'Invalid payload' };
+    }
+    try {
+      const result = await this.chatService.acknowledgeSeen(
+        userId,
+        body.conversationId,
+        body.upToMessageId,
+      );
+      return { ok: true, ...result };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to ack seen';
+      return { ok: false, error: message };
+    }
+  }
+
+  @SubscribeMessage('chat:active')
+  onActive(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { conversationId?: string | null },
+  ) {
+    const userId = this.userId(client);
+    if (!userId) return { ok: false };
+    this.chatService.setActiveConversation(
+      userId,
+      body?.conversationId || null,
+    );
+    return { ok: true };
+  }
+
+  @SubscribeMessage('chat:reconnect-sync')
+  async onReconnectSync(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { since?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId) return { ok: false, error: 'Unauthorized' };
+    try {
+      const data = await this.chatService.syncSince(userId, body?.since);
+      return { ok: true, ...data };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Sync failed';
+      return { ok: false, error: message };
+    }
+  }
+}

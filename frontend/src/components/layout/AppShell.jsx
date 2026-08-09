@@ -3,6 +3,13 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { logoutUser } from '../../features/auth/authSlice';
 import {
+  chatMessageReceived,
+  chatStatusReceived,
+  presenceUpdated,
+  resetChatState,
+  typingUpdated,
+} from '../../features/chat/chatSlice';
+import {
   feedItemReceived,
   reactionUpdated,
 } from '../../features/feed/feedSlice';
@@ -14,6 +21,7 @@ import { storyReceived } from '../../features/stories/storiesSlice';
 import {
   connectAppSocket,
   disconnectAppSocket,
+  getAppSocket,
 } from '../../services/socket';
 import NotificationsBell from '../notifications/NotificationsBell';
 
@@ -21,6 +29,7 @@ function AppShell({ title, children }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { accessToken, user } = useSelector((state) => state.auth);
+  const totalUnread = useSelector((state) => state.chat.totalUnread);
 
   useEffect(() => {
     if (!accessToken) {
@@ -33,15 +42,32 @@ function AppShell({ title, children }) {
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
       onReactionUpdate: (payload) => dispatch(reactionUpdated(payload)),
       onStoryNew: (payload) => dispatch(storyReceived(payload)),
+      onChatMessage: (payload) =>
+        dispatch(
+          chatMessageReceived({
+            ...payload,
+            currentUserId: user?.id,
+          }),
+        ),
+      onChatStatus: (payload) => dispatch(chatStatusReceived(payload)),
+      onChatTyping: (payload) => dispatch(typingUpdated(payload)),
+      onPresenceUpdate: (payload) => dispatch(presenceUpdated(payload)),
+      onSocketConnect: (socket) => {
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        socket.emit('chat:reconnect-sync', { since });
+      },
     });
 
     return () => {
+      getAppSocket()?.emit('chat:active', { conversationId: null });
       disconnectAppSocket();
     };
-  }, [accessToken, dispatch]);
+  }, [accessToken, dispatch, user?.id]);
+
   const onLogout = async () => {
     disconnectAppSocket();
     dispatch(resetNotificationsState());
+    dispatch(resetChatState());
     await dispatch(logoutUser());
     navigate('/login');
   };
@@ -73,6 +99,17 @@ function AppShell({ title, children }) {
               className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
             >
               Friends
+            </Link>
+            <Link
+              to="/messages"
+              className="relative rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+            >
+              Messages
+              {totalUnread > 0 ? (
+                <span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 text-[10px] text-white">
+                  {totalUnread}
+                </span>
+              ) : null}
             </Link>
             <NotificationsBell />
             <button

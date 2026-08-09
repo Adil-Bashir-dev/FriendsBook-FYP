@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import AppHomePage from './pages/AppHomePage';
+import ChatPage from './pages/ChatPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import FriendsPage from './pages/FriendsPage';
 import GoogleCallbackPage from './pages/GoogleCallbackPage';
@@ -23,6 +24,7 @@ function App() {
         <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
         <Route path="/app" element={<AppHomePage />} />
         <Route path="/friends" element={<FriendsPage />} />
+        <Route path="/messages" element={<ChatPage />} />
         <Route path="/users/:id" element={<UserProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

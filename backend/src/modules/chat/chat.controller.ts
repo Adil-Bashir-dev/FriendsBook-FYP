@@ -1,0 +1,66 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { CHAT_IMAGE_MAX_BYTES } from '../../common/constants/content.constants';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ChatService } from './chat.service';
+
+@Controller('conversations')
+@UseGuards(JwtAuthGuard)
+export class ChatController {
+  constructor(private readonly chatService: ChatService) {}
+
+  @Get()
+  list(@Req() req: { user: { userId: string } }) {
+    return this.chatService.listConversations(req.user.userId);
+  }
+
+  @Post('media')
+  @UseInterceptors(
+    FileInterceptor('image', {
+      storage: memoryStorage(),
+      limits: { fileSize: CHAT_IMAGE_MAX_BYTES },
+    }),
+  )
+  uploadMedia(
+    @Req() req: { user: { userId: string } },
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.chatService.uploadChatImage(req.user.userId, file);
+  }
+
+  @Post()
+  getOrCreate(
+    @Req() req: { user: { userId: string } },
+    @Body('friendId') friendId: string,
+  ) {
+    return this.chatService.getOrCreateConversation(
+      req.user.userId,
+      friendId,
+    );
+  }
+
+  @Get(':id/messages')
+  messages(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+    @Query('before') before?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.chatService.listMessages(req.user.userId, id, {
+      before,
+      limit: limit ? parseInt(limit, 10) : undefined,
+    });
+  }
+}

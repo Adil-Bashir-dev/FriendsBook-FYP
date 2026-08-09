@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Inject, Logger, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -8,6 +8,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { FriendsService } from '../friends/friends.service';
 
 type JwtPayload = {
   sub: string;
@@ -35,6 +36,8 @@ export class NotificationsGateway
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @Inject(forwardRef(() => FriendsService))
+    private readonly friendsService: FriendsService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -62,16 +65,22 @@ export class NotificationsGateway
 
       client.data.userId = userId;
       const existing = this.socketsByUser.get(userId) ?? new Set<string>();
+      const wasOffline = existing.size === 0;
       existing.add(client.id);
       this.socketsByUser.set(userId, existing);
       void client.join(this.userRoom(userId));
+
+      // D4=A: presence to friends when user comes online
+      if (wasOffline) {
+        await this.emitPresence(userId, 'online');
+      }
     } catch {
       this.logger.debug(`Socket auth failed for ${client.id}`);
       client.disconnect(true);
     }
   }
 
-  handleDisconnect(client: Socket) {
+  async handleDisconnect(client: Socket) {
     const userId = client.data?.userId as string | undefined;
     if (!userId) return;
     const set = this.socketsByUser.get(userId);
@@ -79,6 +88,7 @@ export class NotificationsGateway
     set.delete(client.id);
     if (set.size === 0) {
       this.socketsByUser.delete(userId);
+      await this.emitPresence(userId, 'offline');
     }
   }
 
@@ -91,11 +101,24 @@ export class NotificationsGateway
     this.server.to(this.userRoom(userId)).emit('notification:new', payload);
   }
 
-  /** M4 feed/reaction fanout — reuses the same JWT-authenticated gateway. */
+  /** M4/M6/M7 fanout — reuses the same JWT-authenticated gateway. */
   emitToUsers(userIds: string[], event: string, payload: unknown) {
     const unique = [...new Set(userIds.filter(Boolean))];
     for (const userId of unique) {
       this.server.to(this.userRoom(userId)).emit(event, payload);
+    }
+  }
+
+  private async emitPresence(userId: string, status: 'online' | 'offline') {
+    try {
+      const friendIds = await this.friendsService.getFriendIds(userId);
+      this.emitToUsers(friendIds, 'presence:update', { userId, status });
+    } catch (error) {
+      this.logger.debug(
+        `presence emit failed for ${userId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 

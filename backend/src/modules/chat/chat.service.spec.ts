@@ -1,0 +1,211 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { getModelToken } from '@nestjs/mongoose';
+import { Test, TestingModule } from '@nestjs/testing';
+import { Types } from 'mongoose';
+import { FriendsService } from '../friends/friends.service';
+import { MediaService } from '../media/media.service';
+import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { NotificationsService } from '../notifications/notifications.service';
+import { UsersService } from '../users/users.service';
+import { ChatService } from './chat.service';
+import { Conversation } from './schemas/conversation.schema';
+import { Message, MessageStatus } from './schemas/message.schema';
+
+describe('ChatService', () => {
+  let service: ChatService;
+  const userA = new Types.ObjectId().toString();
+  const userB = new Types.ObjectId().toString();
+  const userC = new Types.ObjectId().toString();
+
+  let conversationModel: {
+    find: jest.Mock;
+    findOne: jest.Mock;
+    findById: jest.Mock;
+    create: jest.Mock;
+  };
+  let messageModel: {
+    create: jest.Mock;
+    find: jest.Mock;
+    findOne: jest.Mock;
+    findById: jest.Mock;
+    updateMany: jest.Mock;
+  };
+  let friendsService: { areFriends: jest.Mock; getFriendIds: jest.Mock };
+  let notificationsGateway: {
+    isUserOnline: jest.Mock;
+    emitToUsers: jest.Mock;
+  };
+  let notificationsService: { createNotification: jest.Mock };
+  let usersService: { findById: jest.Mock; toPublicUser: jest.Mock };
+
+  beforeEach(async () => {
+    conversationModel = {
+      find: jest.fn(),
+      findOne: jest.fn(),
+      findById: jest.fn(),
+      create: jest.fn(),
+    };
+    messageModel = {
+      create: jest.fn(),
+      find: jest.fn(),
+      findOne: jest.fn(),
+      findById: jest.fn(),
+      updateMany: jest.fn().mockReturnValue({ exec: jest.fn() }),
+    };
+    friendsService = {
+      areFriends: jest.fn().mockResolvedValue(true),
+      getFriendIds: jest.fn().mockResolvedValue([userB]),
+    };
+    notificationsGateway = {
+      isUserOnline: jest.fn().mockReturnValue(true),
+      emitToUsers: jest.fn(),
+    };
+    notificationsService = {
+      createNotification: jest.fn().mockResolvedValue({}),
+    };
+    usersService = {
+      findById: jest.fn().mockResolvedValue({
+        _id: new Types.ObjectId(userA),
+        fullName: 'Alice',
+      }),
+      toPublicUser: jest.fn().mockImplementation((u) => ({
+        id: u._id.toString(),
+        fullName: u.fullName,
+      })),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        ChatService,
+        { provide: getModelToken(Conversation.name), useValue: conversationModel },
+        { provide: getModelToken(Message.name), useValue: messageModel },
+        { provide: FriendsService, useValue: friendsService },
+        { provide: UsersService, useValue: usersService },
+        { provide: MediaService, useValue: { saveUploads: jest.fn() } },
+        { provide: NotificationsService, useValue: notificationsService },
+        { provide: NotificationsGateway, useValue: notificationsGateway },
+      ],
+    }).compile();
+
+    service = module.get(ChatService);
+  });
+
+  it('rejects empty messages', async () => {
+    await expect(
+      service.sendMessage({ senderId: userA, recipientId: userB, content: '  ' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects non-friend messaging (D11=A)', async () => {
+    friendsService.areFriends.mockResolvedValue(false);
+    await expect(
+      service.sendMessage({
+        senderId: userA,
+        recipientId: userC,
+        content: 'hi',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('sends message, delivers when online, and notifies when not viewing (D2/D9)', async () => {
+    const sorted = [userA, userB]
+      .map((id) => new Types.ObjectId(id))
+      .sort((a, b) => a.toString().localeCompare(b.toString()));
+    const convo = {
+      _id: new Types.ObjectId(),
+      participants: sorted,
+      participantStates: sorted.map((id) => ({
+        userId: id,
+        unreadCount: 0,
+      })),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    conversationModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(convo),
+    });
+    const msgId = new Types.ObjectId();
+    messageModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+    messageModel.create.mockResolvedValue({
+      _id: msgId,
+      conversationId: convo._id,
+      senderId: new Types.ObjectId(userA),
+      content: 'hello',
+      status: MessageStatus.DELIVERED,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    messageModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: msgId,
+        conversationId: convo._id,
+        senderId: new Types.ObjectId(userA),
+        content: 'hello',
+        status: MessageStatus.DELIVERED,
+        createdAt: new Date(),
+      }),
+    });
+
+    const result = await service.sendMessage({
+      senderId: userA,
+      recipientId: userB,
+      content: 'hello',
+    });
+
+    expect(result.message.content).toBe('hello');
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
+      expect.arrayContaining([userA, userB]),
+      'chat:message',
+      expect.any(Object),
+    );
+    expect(notificationsService.createNotification).toHaveBeenCalled();
+  });
+
+  it('skips MESSAGE notification when recipient is viewing conversation (D9=B)', async () => {
+    const sorted = [userA, userB]
+      .map((id) => new Types.ObjectId(id))
+      .sort((a, b) => a.toString().localeCompare(b.toString()));
+    const convoId = new Types.ObjectId();
+    const convo = {
+      _id: convoId,
+      participants: sorted,
+      participantStates: sorted.map((id) => ({
+        userId: id,
+        unreadCount: 0,
+      })),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    conversationModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(convo),
+    });
+    messageModel.findOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+    messageModel.create.mockResolvedValue({
+      _id: new Types.ObjectId(),
+      conversationId: convoId,
+      senderId: new Types.ObjectId(userA),
+      content: 'hi',
+      status: MessageStatus.DELIVERED,
+      createdAt: new Date(),
+    });
+    messageModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+
+    service.setActiveConversation(userB, convoId.toString());
+    await service.sendMessage({
+      senderId: userA,
+      recipientId: userB,
+      content: 'hi',
+    });
+    expect(notificationsService.createNotification).not.toHaveBeenCalled();
+  });
+
+  it('rejects getOrCreate for non-friends', async () => {
+    friendsService.areFriends.mockResolvedValue(false);
+    await expect(
+      service.getOrCreateConversation(userA, userC),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});

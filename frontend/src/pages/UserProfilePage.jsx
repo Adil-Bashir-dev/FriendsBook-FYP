@@ -71,9 +71,18 @@ function UserProfilePage() {
         {!relationship.isSelf ? (
           <div className="mt-5 flex flex-wrap gap-2">
             {relationship.isFriend ? (
-              <span className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">
-                Friends
-              </span>
+              <>
+                <span className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800">
+                  Friends
+                </span>
+                <button
+                  type="button"
+                  className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
+                  onClick={() => navigate(`/messages?friend=${user.id}`)}
+                >
+                  Message
+                </button>
+              </>
             ) : relationship.pendingOutgoing ? (
               <button
                 type="button"

@@ -1,7 +1,8 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { MongooseModule } from '@nestjs/mongoose';
+import { FriendsModule } from '../friends/friends.module';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsGateway } from './notifications.gateway';
@@ -23,6 +24,7 @@ import {
         secret: configService.get<string>('jwt.accessSecret') || 'dev-only-unset',
       }),
     }),
+    forwardRef(() => FriendsModule),
   ],
   controllers: [NotificationsController],
   providers: [NotificationsService, NotificationsGateway],

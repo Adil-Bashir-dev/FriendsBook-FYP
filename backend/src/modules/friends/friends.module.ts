@@ -17,7 +17,7 @@ import {
       { name: Follow.name, schema: FollowSchema },
     ]),
     forwardRef(() => UsersModule),
-    NotificationsModule,
+    forwardRef(() => NotificationsModule),
   ],
   controllers: [FriendsController],
   providers: [FriendsService],

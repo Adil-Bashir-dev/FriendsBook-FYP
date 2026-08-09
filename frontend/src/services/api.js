@@ -145,6 +145,44 @@ export const feedApi = {
     request(`/reels/${reelId}/like`, { method: 'POST', accessToken }),
 };
 
+export const chatApi = {
+  listConversations: (accessToken) =>
+    request('/conversations', { accessToken }),
+  getOrCreateConversation: (friendId, accessToken) =>
+    request('/conversations', {
+      method: 'POST',
+      body: { friendId },
+      accessToken,
+    }),
+  listMessages: (conversationId, { before, limit = 30 } = {}, accessToken) => {
+    const params = new URLSearchParams();
+    if (before) params.set('before', before);
+    if (limit) params.set('limit', String(limit));
+    const q = params.toString();
+    return request(
+      `/conversations/${conversationId}/messages${q ? `?${q}` : ''}`,
+      { accessToken },
+    );
+  },
+  uploadImage: async (file, accessToken) => {
+    const form = new FormData();
+    form.append('image', file);
+    const response = await fetch(`${API_BASE_URL}/conversations/media`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw Object.assign(new Error(data.message || 'Failed to upload image'), {
+        status: response.status,
+        data,
+      });
+    }
+    return data;
+  },
+};
+
 export const storiesApi = {
   list: (accessToken) => request('/stories', { accessToken }),
   create: async (file, accessToken) => {
