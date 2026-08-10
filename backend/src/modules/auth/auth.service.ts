@@ -136,6 +136,7 @@ export class AuthService {
         fullName: pending.fullName,
         passwordHash: pending.passwordHash,
       });
+      this.logger.log(`AUTH_EVENT type=otp_resent purpose=registration email=${email}`);
     } else {
       const user = await this.usersService.findByEmail(email);
       if (!user) {
@@ -146,6 +147,9 @@ export class AuthService {
           email,
           purpose: OtpPurpose.PASSWORD_RESET,
         });
+        this.logger.log(
+          `AUTH_EVENT type=otp_resent purpose=password_reset email=${email}`,
+        );
       }
     }
 

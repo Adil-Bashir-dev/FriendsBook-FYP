@@ -13,12 +13,15 @@ import {
 function ResetPasswordPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { status, error, info, pendingEmail } = useSelector((state) => state.auth);
+  const { status, resendStatus, error, info, pendingEmail } = useSelector(
+    (state) => state.auth,
+  );
   const [form, setForm] = useState({
     otp: '',
     newPassword: '',
     confirmPassword: '',
   });
+  const resending = resendStatus === 'loading';
 
   const onChange = (event) => {
     setForm((prev) => ({ ...prev, [event.target.name]: event.target.value }));
@@ -41,8 +44,9 @@ function ResetPasswordPage() {
     }
   };
 
-  const onResend = async () => {
-    if (!pendingEmail) return;
+  const onResend = async (event) => {
+    event.preventDefault();
+    if (!pendingEmail || resending) return;
     dispatch(clearAuthMessages());
     await dispatch(
       resendOtp({ email: pendingEmail, purpose: 'password_reset' }),
@@ -110,15 +114,19 @@ function ResetPasswordPage() {
           >
             {status === 'loading' ? 'Updating…' : 'Update password'}
           </button>
-          <button
-            type="button"
-            onClick={onResend}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
-          >
-            Resend OTP
-          </button>
         </form>
       )}
+
+      {pendingEmail ? (
+        <button
+          type="button"
+          onClick={onResend}
+          disabled={resending}
+          className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-60"
+        >
+          {resending ? 'Sending…' : 'Resend OTP'}
+        </button>
+      ) : null}
     </AuthLayout>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -13,8 +13,16 @@ import {
 function VerifyOtpPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { status, error, info, pendingEmail } = useSelector((state) => state.auth);
+  const { status, resendStatus, error, info, pendingEmail } = useSelector(
+    (state) => state.auth,
+  );
   const [otp, setOtp] = useState('');
+  const resending = resendStatus === 'loading';
+
+  // Drop the register success banner so only a real resend response shows here.
+  useEffect(() => {
+    dispatch(clearAuthMessages());
+  }, [dispatch]);
 
   const onSubmit = async (event) => {
     event.preventDefault();
@@ -26,8 +34,9 @@ function VerifyOtpPage() {
     }
   };
 
-  const onResend = async () => {
-    if (!pendingEmail) return;
+  const onResend = async (event) => {
+    event.preventDefault();
+    if (!pendingEmail || resending) return;
     dispatch(clearAuthMessages());
     await dispatch(
       resendOtp({ email: pendingEmail, purpose: 'registration' }),
@@ -73,15 +82,19 @@ function VerifyOtpPage() {
           >
             {status === 'loading' ? 'Verifying…' : 'Verify OTP'}
           </button>
-          <button
-            type="button"
-            onClick={onResend}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
-          >
-            Resend OTP
-          </button>
         </form>
       )}
+
+      {pendingEmail ? (
+        <button
+          type="button"
+          onClick={onResend}
+          disabled={resending}
+          className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-60"
+        >
+          {resending ? 'Sending…' : 'Resend OTP'}
+        </button>
+      ) : null}
     </AuthLayout>
   );
 }
