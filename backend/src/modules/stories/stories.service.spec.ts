@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -24,7 +25,7 @@ describe('StoriesService', () => {
     find: jest.Mock;
     findById: jest.Mock;
   };
-  let mediaService: { saveUploads: jest.Mock };
+  let mediaService: { saveUploads: jest.Mock; deleteStoredUpload: jest.Mock };
   let moderationService: {
     evaluateForPublish: jest.Mock;
     attachContentId: jest.Mock;
@@ -32,6 +33,7 @@ describe('StoriesService', () => {
   let friendsService: {
     getFeedAuthorIds: jest.Mock;
     getContentAudienceIds: jest.Mock;
+    getFriendIds: jest.Mock;
   };
   let notificationsGateway: { emitToUsers: jest.Mock };
   let usersService: { findById: jest.Mock; findByIds: jest.Mock; toPublicUser: jest.Mock };
@@ -53,6 +55,7 @@ describe('StoriesService', () => {
       saveUploads: jest.fn().mockResolvedValue([
         { url: 'http://localhost/uploads/a.png', mimeType: 'image/png', size: 1024, kind: 'image' },
       ]),
+      deleteStoredUpload: jest.fn().mockResolvedValue(undefined),
     };
     moderationService = {
       evaluateForPublish: jest.fn().mockResolvedValue({
@@ -68,6 +71,7 @@ describe('StoriesService', () => {
     friendsService = {
       getFeedAuthorIds: jest.fn().mockResolvedValue([userId, otherId]),
       getContentAudienceIds: jest.fn().mockResolvedValue([otherId]),
+      getFriendIds: jest.fn().mockResolvedValue([userId, otherId]),
     };
     notificationsGateway = { emitToUsers: jest.fn() };
     usersService = {
@@ -103,15 +107,116 @@ describe('StoriesService', () => {
     );
   });
 
-  it('rejects video stories (D5=C)', async () => {
+  function mp4WithDuration(seconds: number) {
+    const timescale = 1000;
+    const payload = Buffer.alloc(20);
+    payload.writeUInt32BE(timescale, 12);
+    payload.writeUInt32BE(Math.round(seconds * timescale), 16);
+    const mvhd = Buffer.alloc(8 + payload.length);
+    mvhd.writeUInt32BE(mvhd.length, 0);
+    mvhd.write('mvhd', 4, 4, 'latin1');
+    payload.copy(mvhd, 8);
+    const moov = Buffer.alloc(8 + mvhd.length);
+    moov.writeUInt32BE(moov.length, 0);
+    moov.write('moov', 4, 4, 'latin1');
+    mvhd.copy(moov, 8);
+    return moov;
+  }
+
+  it('rejects video stories over 10MB', async () => {
     await expect(
       service.createStory(userId, {
         mimetype: 'video/mp4',
-        size: 1000,
+        size: 11 * 1024 * 1024,
         originalname: 'v.mp4',
+        buffer: mp4WithDuration(5),
       } as Express.Multer.File),
-    ).rejects.toThrow(/Video stories are not available/i);
+    ).rejects.toThrow(/10MB/i);
     expect(mediaService.saveUploads).not.toHaveBeenCalled();
+  });
+
+  it('rejects video stories longer than 30 seconds', async () => {
+    await expect(
+      service.createStory(
+        userId,
+        {
+          mimetype: 'video/mp4',
+          size: 1000,
+          originalname: 'v.mp4',
+          buffer: mp4WithDuration(31),
+        } as Express.Multer.File,
+        { durationSeconds: 5 },
+      ),
+    ).rejects.toThrow(/30 seconds/i);
+    expect(mediaService.saveUploads).not.toHaveBeenCalled();
+  });
+
+  it('creates a text story without media', async () => {
+    storyModel.create.mockImplementation(async (doc) => ({
+      ...doc,
+      _id: new Types.ObjectId(storyId),
+      viewers: [],
+      createdAt: new Date(),
+    }));
+    const result = await service.createStory(userId, undefined, {
+      caption: 'Hello from a text story',
+      backgroundColor: '#0f766e',
+    });
+    expect(mediaService.saveUploads).not.toHaveBeenCalled();
+    expect(result.story.mediaType).toBe(StoryMediaType.TEXT);
+    expect(result.story.caption).toBe('Hello from a text story');
+    expect(result.story.backgroundColor).toBe('#0f766e');
+    expect(result.story.expiresAt).toBeTruthy();
+  });
+
+  it('creates an image story with a caption', async () => {
+    storyModel.create.mockImplementation(async (doc) => ({
+      ...doc,
+      _id: new Types.ObjectId(storyId),
+      viewers: [],
+      createdAt: new Date(),
+    }));
+    const result = await service.createStory(userId, pngFile, {
+      caption: 'Sunset',
+    });
+    expect(result.story.mediaType).toBe(StoryMediaType.IMAGE);
+    expect(result.story.caption).toBe('Sunset');
+    expect(result.story.backgroundColor).toBe('');
+  });
+
+  it('creates a short video story with a caption', async () => {
+    mediaService.saveUploads.mockResolvedValue([
+      {
+        url: 'http://localhost/uploads/clip.mp4',
+        mimeType: 'video/mp4',
+        size: 1000,
+        kind: 'video',
+      },
+    ]);
+    storyModel.create.mockImplementation(async (doc) => ({
+      ...doc,
+      _id: new Types.ObjectId(storyId),
+      viewers: [],
+      createdAt: new Date(),
+    }));
+    const result = await service.createStory(
+      userId,
+      {
+        mimetype: 'video/mp4',
+        size: 1000,
+        originalname: 'clip.mp4',
+        buffer: mp4WithDuration(12),
+      } as Express.Multer.File,
+      { caption: 'Clip', durationSeconds: 12 },
+    );
+    expect(result.story.mediaType).toBe(StoryMediaType.VIDEO);
+    expect(result.story.caption).toBe('Clip');
+    expect(result.story.durationSeconds).toBe(12);
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
+      [otherId],
+      'story:new',
+      expect.objectContaining({ authorId: userId }),
+    );
   });
 
   it('rejects GIF (D2=A)', async () => {
@@ -273,11 +378,102 @@ describe('StoriesService', () => {
     storyModel.findById.mockReturnValue({
       exec: jest.fn().mockResolvedValue(doc),
     });
-    friendsService.getFeedAuthorIds.mockResolvedValue([userId, otherId]);
+    friendsService.getFriendIds.mockResolvedValue([userId, otherId]);
 
     await service.getStoryAndRecordView(otherId, storyId);
     expect(doc.viewers).toHaveLength(1);
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledTimes(1);
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
+      [userId],
+      'story:view',
+      expect.objectContaining({ storyId, authorId: userId, viewerCount: 1 }),
+    );
     await service.getStoryAndRecordView(otherId, storyId);
     expect(doc.viewers).toHaveLength(1);
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects viewing a story when the viewer is not a friend', async () => {
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: new Types.ObjectId(storyId),
+        authorId: new Types.ObjectId(userId),
+        status: StoryStatus.PUBLISHED,
+        expiresAt: new Date(Date.now() + 100000),
+        viewers: [],
+        save: jest.fn(),
+      }),
+    });
+    friendsService.getFriendIds.mockResolvedValueOnce([]);
+
+    await expect(
+      service.getStoryAndRecordView(otherId, storyId),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('deletes the owner story, its media, and broadcasts story:deleted', async () => {
+    const doc = {
+      _id: new Types.ObjectId(storyId),
+      authorId: new Types.ObjectId(userId),
+      mediaUrl: 'http://localhost:3000/uploads/clip.mp4',
+      mediaType: StoryMediaType.VIDEO,
+      viewers: [],
+      expiresAt: new Date(Date.now() + 100000),
+      status: StoryStatus.PUBLISHED,
+      deleteOne: jest.fn().mockResolvedValue(undefined),
+    };
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    const result = await service.deleteStory(userId, storyId);
+
+    expect(mediaService.deleteStoredUpload).toHaveBeenCalledWith(doc.mediaUrl);
+    expect(doc.deleteOne).toHaveBeenCalledTimes(1);
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
+      [otherId, userId],
+      'story:deleted',
+      { storyId, authorId: userId },
+    );
+    expect(result).toEqual({
+      message: 'Story deleted.',
+      storyId,
+      authorId: userId,
+    });
+  });
+
+  it('rejects deleting another user story', async () => {
+    const doc = {
+      _id: new Types.ObjectId(storyId),
+      authorId: new Types.ObjectId(userId),
+      mediaUrl: 'http://localhost:3000/uploads/a.png',
+      deleteOne: jest.fn(),
+    };
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+
+    await expect(service.deleteStory(otherId, storyId)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(doc.deleteOne).not.toHaveBeenCalled();
+    expect(mediaService.deleteStoredUpload).not.toHaveBeenCalled();
+    expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
+  });
+
+  it('returns not found when the story does not exist', async () => {
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+    await expect(service.deleteStory(userId, storyId)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('rejects an invalid story id', async () => {
+    await expect(service.deleteStory(userId, 'not-an-id')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(storyModel.findById).not.toHaveBeenCalled();
   });
 });

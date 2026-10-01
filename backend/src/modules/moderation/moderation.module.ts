@@ -43,7 +43,15 @@ import {
         const selected = (
           config.get<string>('moderation.provider') || 'mock'
         ).toLowerCase();
-        return selected === 'external' ? external : mock;
+        if (selected === 'external') {
+          const apiUrl = config.get<string>('moderation.apiUrl') || '';
+          const apiKey = config.get<string>('moderation.apiKey') || '';
+          if (apiUrl.trim() && apiKey.trim()) {
+            return external;
+          }
+          return mock;
+        }
+        return mock;
       },
     },
     ModerationService,

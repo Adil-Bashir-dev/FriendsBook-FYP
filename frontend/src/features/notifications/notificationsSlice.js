@@ -1,4 +1,9 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import {
+  acceptFriendRequest,
+  cancelFriendRequest,
+  rejectFriendRequest,
+} from '../friends/friendsSlice';
 import { notificationsApi } from '../../services/api';
 
 const initialState = {
@@ -13,6 +18,29 @@ const initialState = {
 
 function getToken(getState) {
   return getState().auth.accessToken;
+}
+
+function isIncomingFriendRequest(notification) {
+  return (
+    notification?.type === 'friend_request' &&
+    typeof notification.message === 'string' &&
+    notification.message.toLowerCase().includes('sent you a friend request')
+  );
+}
+
+function markRequestNotificationsHandled(state, referenceId, notificationId) {
+  state.items = state.items.map((notification) => {
+    const matchesId = notificationId && notification.id === notificationId;
+    const matchesRequest =
+      referenceId &&
+      notification.referenceId === referenceId &&
+      isIncomingFriendRequest(notification);
+    if (!matchesId && !matchesRequest) return notification;
+    if (!notification.isRead && state.unreadCount > 0) {
+      state.unreadCount -= 1;
+    }
+    return { ...notification, isHandled: true, isRead: true };
+  });
 }
 
 export const loadNotifications = createAsyncThunk(
@@ -84,6 +112,10 @@ const notificationsSlice = createSlice({
     togglePanel(state) {
       state.panelOpen = !state.panelOpen;
     },
+    friendRequestNotificationHandled(state, action) {
+      const payload = action.payload || {};
+      markRequestNotificationsHandled(state, payload.referenceId, payload.id);
+    },
     notificationReceived(state, action) {
       const incoming = action.payload;
       if (!incoming?.id) return;
@@ -149,6 +181,15 @@ const notificationsSlice = createSlice({
       })
       .addCase(clearAllNotifications.rejected, (state, action) => {
         state.error = action.payload || 'Failed to clear notifications';
+      })
+      .addCase(acceptFriendRequest.fulfilled, (state, action) => {
+        markRequestNotificationsHandled(state, action.meta.arg);
+      })
+      .addCase(rejectFriendRequest.fulfilled, (state, action) => {
+        markRequestNotificationsHandled(state, action.meta.arg);
+      })
+      .addCase(cancelFriendRequest.fulfilled, (state, action) => {
+        markRequestNotificationsHandled(state, action.meta.arg);
       });
   },
 });
@@ -156,6 +197,7 @@ const notificationsSlice = createSlice({
 export const {
   setPanelOpen,
   togglePanel,
+  friendRequestNotificationHandled,
   notificationReceived,
   clearNotificationsMessages,
   resetNotificationsState,

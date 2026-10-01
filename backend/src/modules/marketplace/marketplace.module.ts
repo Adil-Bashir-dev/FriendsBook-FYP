@@ -7,6 +7,7 @@ import { MarketplaceController } from './marketplace.controller';
 import { MarketplaceRateLimiter } from './marketplace-rate-limiter';
 import { MarketplaceService } from './marketplace.service';
 import { ExternalMarketplaceProvider } from './providers/external-marketplace.provider';
+import { FallbackMarketplaceProvider } from './providers/fallback-marketplace.provider';
 import { MockMarketplaceProvider } from './providers/mock-marketplace.provider';
 import {
   MarketplaceCache,
@@ -26,23 +27,20 @@ import {
     MarketplaceRateLimiter,
     MockMarketplaceProvider,
     ExternalMarketplaceProvider,
+    FallbackMarketplaceProvider,
     {
       provide: MARKETPLACE_PROVIDER_TOKEN,
-      inject: [
-        ConfigService,
-        MockMarketplaceProvider,
-        ExternalMarketplaceProvider,
-      ],
+      inject: [ConfigService, MockMarketplaceProvider, FallbackMarketplaceProvider],
       useFactory: (
         config: ConfigService,
         mock: MockMarketplaceProvider,
-        external: ExternalMarketplaceProvider,
+        fallback: FallbackMarketplaceProvider,
       ) => {
         const provider =
           config.get<string>('marketplace.provider') ||
           process.env.MARKETPLACE_PROVIDER ||
           'mock';
-        return provider === 'external' ? external : mock;
+        return provider === 'external' ? fallback : mock;
       },
     },
   ],

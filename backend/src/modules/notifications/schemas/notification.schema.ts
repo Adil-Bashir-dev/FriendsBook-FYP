@@ -38,6 +38,10 @@ export class Notification {
   @Prop({ required: true, default: false, index: true })
   isRead!: boolean;
 
+  /** Incoming friend-request actions are finished (accepted, declined, or cancelled). */
+  @Prop({ required: true, default: false })
+  isHandled!: boolean;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

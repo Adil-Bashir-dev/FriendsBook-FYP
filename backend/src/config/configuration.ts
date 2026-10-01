@@ -46,6 +46,13 @@ export default () => ({
     publicBaseUrl:
       process.env.MEDIA_PUBLIC_BASE_URL ??
       `http://localhost:${process.env.PORT ?? '3000'}`,
+    uploadDir: process.env.MEDIA_UPLOAD_DIR ?? '',
+  },
+  content: {
+    softDeletePurgeMs: parseInt(
+      process.env.CONTENT_SOFT_DELETE_PURGE_MS ?? String(30 * 24 * 60 * 60 * 1000),
+      10,
+    ),
   },
   moderation: {
     // D1=B: mock (default) | external (adapter stub)
@@ -60,6 +67,10 @@ export default () => ({
     // Reserved for future real provider (server-side only)
     apiUrl: process.env.AI_MODERATION_API_URL ?? '',
     apiKey: process.env.AI_MODERATION_API_KEY ?? '',
+    /** When true, reel/video uploads are sent to the configured provider (not mock-only caption rules). */
+    videoEnabled:
+      (process.env.AI_MODERATION_VIDEO_ENABLED ?? 'false').toLowerCase() ===
+      'true',
   },
   marketplace: {
     // M8 D1=D: mock (default) | external (swappable stub)

@@ -20,6 +20,32 @@ html {
   scroll-behavior: smooth;
 }
 
+button,
+[type='button'],
+[type='submit'],
+[type='reset'],
+[type='checkbox'],
+[type='radio'],
+[type='file'],
+select,
+summary,
+label,
+a[href],
+[role='button'],
+[role='tab'],
+[role='link'],
+[role='menuitem'] {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

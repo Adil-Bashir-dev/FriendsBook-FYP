@@ -76,7 +76,7 @@ export class FriendsService {
 
   async acceptRequest(userId: string, requestId: string) {
     const request = await this.getRequestOrThrow(requestId);
-    await this.ensurePendingNotExpired(request);
+    await this.assertActionableRequest(request);
 
     if (request.receiverId.toString() !== userId) {
       throw new ForbiddenException('Only the recipient can accept this request.');
@@ -90,6 +90,9 @@ export class FriendsService {
     request.respondedAt = new Date();
     request.expiresAt = undefined;
     await request.save();
+    await this.notificationsService.markIncomingFriendRequestHandled(
+      request._id.toString(),
+    );
 
     const acceptor = await this.requireActiveUser(userId);
     await this.notificationsService.createNotification({
@@ -108,13 +111,16 @@ export class FriendsService {
 
   async rejectRequest(userId: string, requestId: string) {
     const request = await this.getRequestOrThrow(requestId);
-    await this.ensurePendingNotExpired(request);
+    await this.assertActionableRequest(request);
 
     if (request.receiverId.toString() !== userId) {
       throw new ForbiddenException('Only the recipient can decline this request.');
     }
 
     const decliner = await this.requireActiveUser(userId);
+    await this.notificationsService.markIncomingFriendRequestHandled(
+      request._id.toString(),
+    );
     // Notify sender before deleting the FriendRequest (M2 UC-6.1 + M3 D5/D13)
     await this.notificationsService.createNotification({
       recipientId: request.senderId.toString(),
@@ -131,12 +137,15 @@ export class FriendsService {
 
   async cancelRequest(userId: string, requestId: string) {
     const request = await this.getRequestOrThrow(requestId);
-    await this.ensurePendingNotExpired(request);
+    await this.assertActionableRequest(request);
 
     if (request.senderId.toString() !== userId) {
       throw new ForbiddenException('Only the sender can cancel this request.');
     }
 
+    await this.notificationsService.markIncomingFriendRequestHandled(
+      request._id.toString(),
+    );
     await this.friendRequestModel.deleteOne({ _id: request._id });
     return { message: 'Friend request cancelled.' };
   }
@@ -434,6 +443,17 @@ export class FriendsService {
         ],
       })
       .exec();
+  }
+
+  private async assertActionableRequest(request: FriendRequestDocument) {
+    try {
+      await this.ensurePendingNotExpired(request);
+    } catch (error) {
+      await this.notificationsService.markIncomingFriendRequestHandled(
+        request._id.toString(),
+      );
+      throw error;
+    }
   }
 
   private async ensurePendingNotExpired(request: FriendRequestDocument) {

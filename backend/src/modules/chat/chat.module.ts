@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { FriendsModule } from '../friends/friends.module';
 import { MediaModule } from '../media/media.module';
+import { ModerationModule } from '../moderation/moderation.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import { ChatController } from './chat.controller';
@@ -22,6 +23,7 @@ import { Message, MessageSchema } from './schemas/message.schema';
     forwardRef(() => UsersModule),
     forwardRef(() => FriendsModule),
     MediaModule,
+    ModerationModule,
     NotificationsModule,
   ],
   controllers: [ChatController],

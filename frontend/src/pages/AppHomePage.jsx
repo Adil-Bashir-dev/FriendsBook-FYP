@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -27,8 +27,45 @@ import {
 } from '../features/stories/storiesSlice';
 import { formatTimestamp } from '../utils/time';
 
+const TEXT_STORY_COLORS = [
+  '#312e81',
+  '#6d28d9',
+  '#9f1239',
+  '#0f766e',
+  '#c2410c',
+  '#075985',
+];
+
+function readVideoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const duration = video.duration;
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read video duration.'));
+    };
+    video.src = url;
+  });
+}
+
 function AppHomePage() {
   const dispatch = useDispatch();
+  const successTimer = useRef(null);
+
+  const dismissSuccessSoon = (clearAction) => {
+    window.clearTimeout(successTimer.current);
+    successTimer.current = window.setTimeout(() => {
+      dispatch(clearAction());
+    }, 2500);
+  };
+
+  useEffect(() => () => window.clearTimeout(successTimer.current), []);
   const navigate = useNavigate();
   const { accessToken, user } = useSelector((state) => state.auth);
   const { items, status, error, info, commentsByPost, createStatus } =
@@ -39,6 +76,7 @@ function AppHomePage() {
     createStatus: storyCreateStatus,
     error: storiesError,
     info: storiesInfo,
+    deleteStatus: storyDeleteStatus,
   } = useSelector((state) => state.stories);
 
   const [showComposer, setShowComposer] = useState(false);
@@ -50,7 +88,12 @@ function AppHomePage() {
   const [commentDrafts, setCommentDrafts] = useState({});
   const [reportDrafts, setReportDrafts] = useState({});
   const [showStoryUpload, setShowStoryUpload] = useState(false);
+  const [storyMode, setStoryMode] = useState('image');
   const [storyFile, setStoryFile] = useState(null);
+  const [storyText, setStoryText] = useState('');
+  const [storyDuration, setStoryDuration] = useState(null);
+  const [storyFormError, setStoryFormError] = useState('');
+  const [storyColor, setStoryColor] = useState(TEXT_STORY_COLORS[0]);
 
   useEffect(() => {
     if (!accessToken) {
@@ -61,6 +104,14 @@ function AppHomePage() {
     dispatch(loadFeed());
     dispatch(loadStories());
   }, [accessToken, dispatch, navigate]);
+
+  useEffect(() => {
+    if (storyDeleteStatus !== 'failed' || !storiesError) return undefined;
+    const timer = window.setTimeout(() => {
+      dispatch(clearStoriesMessages());
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [storyDeleteStatus, storiesError, dispatch]);
 
   if (!accessToken) return null;
 
@@ -87,19 +138,110 @@ function AppHomePage() {
     setReelCaption('');
     setShowComposer(false);
     dispatch(loadFeed());
+    dismissSuccessSoon(clearFeedMessages);
+  };
+
+  const resetStoryDraft = () => {
+    setStoryFile(null);
+    setStoryText('');
+    setStoryDuration(null);
+    setStoryFormError('');
+    setStoryColor(TEXT_STORY_COLORS[0]);
+  };
+
+  const onStoryFile = async (event) => {
+    const file = event.target.files?.[0] || null;
+    setStoryFile(null);
+    setStoryDuration(null);
+    setStoryFormError('');
+    if (!file) return;
+
+    if (storyMode === 'image') {
+      if (!['image/jpeg', 'image/png'].includes(file.type)) {
+        setStoryFormError('Use a JPG or PNG image.');
+        event.target.value = '';
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setStoryFormError('Image exceeds 5MB limit.');
+        event.target.value = '';
+        return;
+      }
+      setStoryFile(file);
+      return;
+    }
+
+    if (file.type !== 'video/mp4') {
+      setStoryFormError('Use an MP4 video.');
+      event.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setStoryFormError('Video exceeds 10MB limit.');
+      event.target.value = '';
+      return;
+    }
+    try {
+      const duration = await readVideoDuration(file);
+      if (!Number.isFinite(duration) || duration <= 0) {
+        setStoryFormError('Could not read the video duration.');
+        event.target.value = '';
+        return;
+      }
+      if (duration > 30) {
+        setStoryFormError('Video cannot exceed 30 seconds.');
+        event.target.value = '';
+        return;
+      }
+      setStoryDuration(duration);
+      setStoryFile(file);
+    } catch {
+      setStoryFormError('Could not read the video duration.');
+      event.target.value = '';
+    }
   };
 
   const onCreateStory = async (event) => {
     event.preventDefault();
     dispatch(clearStoriesMessages());
-    if (!storyFile) return;
-    const result = await dispatch(createStory(storyFile));
+    const caption = storyText.trim();
+    if (caption.length > 200) {
+      setStoryFormError('Story text cannot exceed 200 characters.');
+      return;
+    }
+    if (storyMode === 'text') {
+      if (!caption) {
+        setStoryFormError('Write the story text first.');
+        return;
+      }
+    } else if (!storyFile) {
+      setStoryFormError(
+        storyMode === 'video'
+          ? 'Choose an MP4 video up to 30 seconds and 10MB.'
+          : 'Choose a JPG or PNG image up to 5MB.',
+      );
+      return;
+    } else if (storyMode === 'video' && (!storyDuration || storyDuration > 30)) {
+      setStoryFormError('Video cannot exceed 30 seconds.');
+      return;
+    }
+
+    setStoryFormError('');
+    const result = await dispatch(
+      createStory({
+        file: storyMode === 'text' ? null : storyFile,
+        caption,
+        durationSeconds: storyMode === 'video' ? storyDuration : undefined,
+        backgroundColor: storyMode === 'text' ? storyColor : undefined,
+      }),
+    );
     if (createStory.rejected.match(result)) {
       return;
     }
-    setStoryFile(null);
+    resetStoryDraft();
     setShowStoryUpload(false);
     dispatch(loadStories());
+    dismissSuccessSoon(clearStoriesMessages);
   };
 
   const feedError = error || storiesError;
@@ -115,29 +257,109 @@ function AppHomePage() {
         loading={storiesStatus === 'loading'}
         currentUserId={user?.id}
         onAddStory={() => setShowStoryUpload(true)}
-        onOpenRing={(ring) =>
+        onOpenRing={(ring) => {
+          const stories = ring.stories || [];
+          const unseenIndex = stories.findIndex(
+            (story) => story.viewerHasViewed !== true,
+          );
           dispatch(
             openStoryViewer({
               ring,
-              index: 0,
+              index: unseenIndex >= 0 ? unseenIndex : 0,
             }),
-          )
-        }
-      />
-
+          );
+        }}
+      >
       {showStoryUpload ? (
-        <section className="rounded-2xl bg-white p-5 ring-1 ring-slate-200">
+        <div className="mt-4 border-t border-slate-200 pt-4">
           <h2 className="mb-2 text-sm font-semibold text-slate-800">Add Story</h2>
+          <div className="mb-3 flex gap-2">
+            {[
+              ['text', 'Text'],
+              ['image', 'Photo'],
+              ['video', 'Video'],
+            ].map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                  storyMode === mode
+                    ? 'bg-slate-900 text-white'
+                    : 'border border-slate-300 text-slate-700'
+                }`}
+                onClick={() => {
+                  setStoryMode(mode);
+                  resetStoryDraft();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <p className="mb-3 text-xs text-slate-500">
-            JPG or PNG only, max 5MB. Content is checked by AI before publishing.
+            {storyMode === 'text'
+              ? 'Write a text story. It expires in 24 hours.'
+              : storyMode === 'video'
+                ? 'MP4 only, up to 30 seconds and 10MB. Caption is optional.'
+                : 'JPG or PNG, max 5MB. Caption is optional.'}
           </p>
           <form className="space-y-3" onSubmit={onCreateStory}>
-            <input
-              type="file"
-              accept="image/jpeg,image/png"
-              required
-              onChange={(e) => setStoryFile(e.target.files?.[0] || null)}
-            />
+            {storyMode === 'text' ? (
+              <>
+                <div>
+                  <p className="mb-2 text-xs font-medium text-slate-600">
+                    Background
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {TEXT_STORY_COLORS.map((color) => {
+                      const selected = storyColor === color;
+                      return (
+                        <button
+                          key={color}
+                          type="button"
+                          aria-label={`Background ${color}`}
+                          aria-pressed={selected}
+                          className={`h-8 w-8 cursor-pointer rounded-full ring-offset-2 ${
+                            selected ? 'ring-2 ring-slate-900' : 'ring-1 ring-slate-200'
+                          }`}
+                          style={{ backgroundColor: color }}
+                          onClick={() => setStoryColor(color)}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+                <textarea
+                  value={storyText}
+                  maxLength={200}
+                  rows={4}
+                  placeholder="What's happening?"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-white placeholder:text-white/70"
+                  style={{ backgroundColor: storyColor }}
+                  onChange={(e) => setStoryText(e.target.value)}
+                />
+              </>
+            ) : (
+              <>
+                <input
+                  key={storyMode}
+                  type="file"
+                  accept={storyMode === 'video' ? 'video/mp4' : 'image/jpeg,image/png'}
+                  onChange={onStoryFile}
+                />
+                <input
+                  type="text"
+                  value={storyText}
+                  maxLength={200}
+                  placeholder="Caption (optional)"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  onChange={(e) => setStoryText(e.target.value)}
+                />
+              </>
+            )}
+            {storyFormError ? (
+              <p className="text-sm text-rose-700">{storyFormError}</p>
+            ) : null}
             <div className="flex gap-2">
               <button
                 type="submit"
@@ -151,15 +373,16 @@ function AppHomePage() {
                 className="rounded-lg border px-4 py-2 text-sm"
                 onClick={() => {
                   setShowStoryUpload(false);
-                  setStoryFile(null);
+                  resetStoryDraft();
                 }}
               >
                 Cancel
               </button>
             </div>
           </form>
-        </section>
+        </div>
       ) : null}
+      </StoriesBar>
 
       <StoryViewer />
 

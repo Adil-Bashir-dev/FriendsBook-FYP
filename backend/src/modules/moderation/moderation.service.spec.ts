@@ -57,6 +57,8 @@ describe('ModerationService', () => {
             get: jest.fn((key: string) => {
               if (key === 'moderation.timeoutMs') return 50;
               if (key === 'moderation.confidenceThreshold') return 70;
+              if (key === 'moderation.provider') return 'mock';
+              if (key === 'moderation.videoEnabled') return false;
               return undefined;
             }),
           },
@@ -175,23 +177,50 @@ describe('ModerationService', () => {
     expect(decision.reason).toMatch(/timed out/i);
   });
 
-  it('blocks reel/video publishing (D4=C)', async () => {
+  it('allows mock provider to moderate reel/video captions', async () => {
+    provider.check.mockResolvedValue({
+      status: 'OK',
+      verdict: 'SAFE',
+      confidenceScore: 98,
+      reason: 'ok',
+    });
+
     const reelDecision = await service.evaluateForPublish({
       contentType: 'reel',
       text: 'dance',
       hasVideo: true,
     });
-    expect(reelDecision.outcome).toBe('REJECT');
-    expect(reelDecision.videoBlocked).toBe(true);
-    expect(provider.check).not.toHaveBeenCalled();
+    expect(reelDecision.outcome).toBe('PUBLISH');
+    expect(provider.check).toHaveBeenCalled();
+  });
 
-    const videoDecision = await service.evaluateForPublish({
+  it('blocks reel/video when external provider has video disabled', async () => {
+    const config = {
+      get: jest.fn((key: string) => {
+        if (key === 'moderation.timeoutMs') return 50;
+        if (key === 'moderation.confidenceThreshold') return 70;
+        if (key === 'moderation.provider') return 'external';
+        if (key === 'moderation.videoEnabled') return false;
+        return undefined;
+      }),
+    };
+    const externalService = new ModerationService(
+      provider,
+      queueModel as never,
+      postModel as never,
+      reelModel as never,
+      storyModel as never,
+      config as never,
+    );
+
+    const videoDecision = await externalService.evaluateForPublish({
       contentType: 'video',
       text: 'clip',
       hasVideo: true,
     });
     expect(videoDecision.outcome).toBe('REJECT');
     expect(videoDecision.videoBlocked).toBe(true);
+    expect(provider.check).not.toHaveBeenCalled();
   });
 
   it('rescans reported post and soft-hides when UNSAFE (D7=A)', async () => {

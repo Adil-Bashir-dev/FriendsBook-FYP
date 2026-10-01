@@ -30,6 +30,14 @@ function FriendsPage() {
     dispatch(loadRequests());
   }, [accessToken, dispatch, navigate]);
 
+  useEffect(() => {
+    if (!info) return undefined;
+    const timer = window.setTimeout(() => {
+      dispatch(clearFriendsMessages());
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [info, dispatch]);
+
   const myId = user?.id;
   const incomingRequests = useMemo(
     () => (incoming || []).filter((r) => r.receiverId === myId && r.status === 'PENDING'),

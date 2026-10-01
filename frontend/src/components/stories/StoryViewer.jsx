@@ -1,7 +1,9 @@
+import { ChevronDown, ChevronUp, MoreVertical } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   closeStoryViewer,
+  deleteStory,
   loadStoryViewers,
   setViewerIndex,
   viewStory,
@@ -13,16 +15,44 @@ const SEGMENT_MS = 5000;
 function StoryViewer() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
-  const { viewer, viewersList } = useSelector((state) => state.stories);
+  const { viewer, viewersList, deleteStatus } = useSelector(
+    (state) => state.stories,
+  );
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
   const timerRef = useRef(null);
+  const videoRef = useRef(null);
+  const elapsedRef = useRef(0);
+  const storyTimerIdRef = useRef(null);
+  const holdRef = useRef({ started: 0, held: false });
 
   const ring = viewer?.ring;
   const index = viewer?.index ?? 0;
   const stories = ring?.stories || [];
   const current = stories[index];
   const isOwner = ring?.authorId === user?.id;
+  const isVideo = current?.mediaType === 'video';
+  const isText = current?.mediaType === 'text';
+
+  useEffect(() => {
+    elapsedRef.current = 0;
+    storyTimerIdRef.current = null;
+    setProgress(0);
+    setPaused(false);
+    setDeleteError('');
+    setMenuOpen(false);
+    setViewersOpen(false);
+  }, [current?.id]);
+
+  useEffect(() => {
+    if (!deleteError) return undefined;
+    const timer = window.setTimeout(() => setDeleteError(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [deleteError]);
 
   useEffect(() => {
     if (!current?.id) return undefined;
@@ -31,11 +61,18 @@ function StoryViewer() {
   }, [current?.id, dispatch]);
 
   useEffect(() => {
-    if (!current || paused) return undefined;
-    setProgress(0);
-    const started = Date.now();
+    if (!current || isVideo) return undefined;
+    if (storyTimerIdRef.current !== current.id) {
+      storyTimerIdRef.current = current.id;
+      elapsedRef.current = 0;
+      setProgress(0);
+    }
+    if (paused || menuOpen || viewersOpen) return undefined;
+    const startedAt = Date.now() - elapsedRef.current;
     timerRef.current = window.setInterval(() => {
-      const pct = Math.min(100, ((Date.now() - started) / SEGMENT_MS) * 100);
+      const elapsed = Date.now() - startedAt;
+      elapsedRef.current = elapsed;
+      const pct = Math.min(100, (elapsed / SEGMENT_MS) * 100);
       setProgress(pct);
       if (pct >= 100) {
         window.clearInterval(timerRef.current);
@@ -46,17 +83,109 @@ function StoryViewer() {
         }
       }
     }, 50);
-    return () => window.clearInterval(timerRef.current);
-  }, [current?.id, paused, index, stories.length, dispatch]);
+    return () => {
+      elapsedRef.current = Math.min(SEGMENT_MS, Date.now() - startedAt);
+      window.clearInterval(timerRef.current);
+    };
+  }, [current?.id, paused, menuOpen, viewersOpen, isVideo, index, stories.length, dispatch]);
+
+  useEffect(() => {
+    if (!isVideo || !current?.id) return undefined;
+    setMuted(false);
+    setProgress(0);
+    const video = videoRef.current;
+    if (!video) return undefined;
+    video.muted = false;
+    const onTime = () => {
+      if (!video.duration) return;
+      setProgress(Math.min(100, (video.currentTime / video.duration) * 100));
+    };
+    const onEnd = () => {
+      if (index < stories.length - 1) dispatch(setViewerIndex(index + 1));
+      else dispatch(closeStoryViewer());
+    };
+    video.addEventListener('timeupdate', onTime);
+    video.addEventListener('ended', onEnd);
+    video.play().catch(() => {});
+    return () => {
+      video.removeEventListener('timeupdate', onTime);
+      video.removeEventListener('ended', onEnd);
+      video.pause();
+    };
+  }, [current?.id, isVideo, index, stories.length, dispatch]);
+
+  useEffect(() => {
+    if (!isVideo) return undefined;
+    const video = videoRef.current;
+    if (!video) return undefined;
+    if (paused || menuOpen || viewersOpen) {
+      video.pause();
+      return undefined;
+    }
+    video.play().catch(() => {});
+    return undefined;
+  }, [paused, menuOpen, viewersOpen, isVideo, current?.id]);
 
   if (!viewer || !current) return null;
 
-  const goPrev = () => {
-    if (index > 0) dispatch(setViewerIndex(index - 1));
-  };
   const goNext = () => {
     if (index < stories.length - 1) dispatch(setViewerIndex(index + 1));
     else dispatch(closeStoryViewer());
+  };
+  const goPrev = () => {
+    if (index > 0) dispatch(setViewerIndex(index - 1));
+  };
+  const onDelete = async (event) => {
+    event.stopPropagation();
+    setMenuOpen(false);
+    if (!current?.id || deleteStatus === 'loading') return;
+    if (!window.confirm('Delete this story?')) return;
+    setDeleteError('');
+    const result = await dispatch(deleteStory(current.id));
+    if (deleteStory.rejected.match(result)) {
+      setDeleteError(result.payload || 'Failed to delete story');
+    }
+  };
+  const toggleMute = (event) => {
+    event.stopPropagation();
+    const video = videoRef.current;
+    if (!video) return;
+    const nextMuted = !video.muted;
+    video.muted = nextMuted;
+    setMuted(nextMuted);
+    setMenuOpen(false);
+  };
+  const toggleViewers = (event) => {
+    event.stopPropagation();
+    if (viewersOpen) {
+      setViewersOpen(false);
+      return;
+    }
+    setViewersOpen(true);
+    if (!viewersList) dispatch(loadStoryViewers(current.id));
+  };
+  const pauseForHold = () => {
+    setPaused(true);
+  };
+  const resumeFromHold = () => {
+    setPaused(false);
+  };
+  const onHoldStart = (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    holdRef.current = { started: Date.now(), held: false };
+    pauseForHold();
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const onHoldEnd = (event, allowNavigate) => {
+    const heldFor = Date.now() - holdRef.current.started;
+    const wasHold = heldFor > 220;
+    holdRef.current.held = wasHold;
+    resumeFromHold();
+    if (!allowNavigate || wasHold) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    if (x < bounds.width * 0.35) goPrev();
+    else goNext();
   };
 
   return (
@@ -88,68 +217,177 @@ function StoryViewer() {
                 : ''}
             </p>
           </div>
-          <button
-            type="button"
-            className="rounded-full bg-white/15 px-3 py-1 text-xs"
-            onClick={() => dispatch(closeStoryViewer())}
-          >
-            Close
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Story actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className="rounded-full bg-white/15 p-1.5"
+              onClick={(event) => {
+                event.stopPropagation();
+                setMenuOpen((open) => !open);
+              }}
+            >
+              <MoreVertical className="h-4 w-4" />
+            </button>
+            {menuOpen ? (
+              <div
+                role="menu"
+                className="absolute right-0 top-9 z-30 w-40 overflow-hidden rounded-xl bg-slate-900/95 py-1 text-sm shadow-xl ring-1 ring-white/15"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full px-3 py-2 text-left hover:bg-white/10"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenuOpen(false);
+                    dispatch(closeStoryViewer());
+                  }}
+                >
+                  Close
+                </button>
+                {isOwner ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full px-3 py-2 text-left hover:bg-white/10 disabled:opacity-60"
+                    disabled={deleteStatus === 'loading'}
+                    onClick={onDelete}
+                  >
+                    {deleteStatus === 'loading' ? 'Deleting…' : 'Delete story'}
+                  </button>
+                ) : null}
+                {isVideo ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="block w-full px-3 py-2 text-left hover:bg-white/10"
+                    onClick={toggleMute}
+                  >
+                    {muted ? 'Unmute' : 'Mute'}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </div>
 
-        <img
-          src={current.mediaUrl}
-          alt=""
-          className="h-full w-full object-contain"
-          onMouseDown={() => setPaused(true)}
-          onMouseUp={() => setPaused(false)}
-          onMouseLeave={() => setPaused(false)}
-          onTouchStart={() => setPaused(true)}
-          onTouchEnd={() => setPaused(false)}
-        />
+        {deleteError ? (
+          <p className="absolute inset-x-4 top-16 z-20 rounded bg-rose-600/90 px-3 py-2 text-xs">
+            {deleteError}
+          </p>
+        ) : null}
+
+        {isText ? (
+          <div
+            className="flex h-full items-center justify-center px-8"
+            style={{ backgroundColor: current.backgroundColor || '#020617' }}
+          >
+            <p className="text-center text-2xl font-semibold leading-snug text-white">
+              {current.caption}
+            </p>
+          </div>
+        ) : isVideo ? (
+          <video
+            ref={videoRef}
+            key={current.id}
+            src={current.mediaUrl}
+            className="h-full w-full object-contain"
+            playsInline
+            muted={muted}
+            autoPlay
+          />
+        ) : (
+          <img
+            src={current.mediaUrl}
+            alt=""
+            draggable={false}
+            className="h-full w-full select-none object-contain"
+          />
+        )}
 
         {paused ? (
-          <p className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded bg-black/50 px-3 py-1 text-sm">
+          <p className="pointer-events-none absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded bg-black/50 px-3 py-1 text-sm">
             Paused
           </p>
         ) : null}
 
-        <button
-          type="button"
-          aria-label="Previous story"
-          className="absolute inset-y-0 left-0 z-10 w-1/3"
-          onClick={goPrev}
-        />
-        <button
-          type="button"
-          aria-label="Next story"
-          className="absolute inset-y-0 right-0 z-10 w-1/3"
-          onClick={goNext}
+        <div
+          role="presentation"
+          className="absolute inset-0 z-10 select-none touch-none"
+          onPointerDown={onHoldStart}
+          onPointerUp={(event) => onHoldEnd(event, true)}
+          onPointerCancel={(event) => onHoldEnd(event, false)}
+          onContextMenu={(event) => event.preventDefault()}
+          onDragStart={(event) => event.preventDefault()}
         />
 
-        {isOwner ? (
-          <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/70 to-transparent px-4 pb-4 pt-10">
-            <button
-              type="button"
-              className="text-sm font-medium underline"
-              onClick={() => dispatch(loadStoryViewers(current.id))}
-            >
-              Viewers ({current.viewerCount ?? 0})
-            </button>
-            {viewersList ? (
-              <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto text-xs">
-                {viewersList.length === 0 ? (
-                  <li className="text-white/70">No viewers yet</li>
+        {isOwner || (!isText && current.caption) ? (
+        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2 bg-gradient-to-t from-black/75 to-transparent px-3 pb-4 pt-10">
+          {!isText && current.caption ? (
+            <p className="mx-auto w-full max-w-sm rounded-xl bg-black/60 px-3 py-2 text-center text-sm leading-snug text-white shadow-lg ring-1 ring-white/20 backdrop-blur-md">
+              {current.caption}
+            </p>
+          ) : null}
+
+          {isOwner ? (
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium">
+                  Viewers ({current.viewerCount ?? 0})
+                </span>
+                <button
+                  type="button"
+                  aria-label={viewersOpen ? 'Hide viewers' : 'Show viewers'}
+                  aria-expanded={viewersOpen}
+                  className="rounded-full bg-white/15 p-1"
+                  onClick={toggleViewers}
+                >
+                  {viewersOpen ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronUp className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+              {viewersOpen ? (
+                viewersList ? (
+                  <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto overscroll-contain rounded-xl bg-black/40 p-1.5 text-xs ring-1 ring-white/15 sm:max-h-44">
+                    {viewersList.length === 0 ? (
+                      <li className="px-2 py-2 text-white/70">No viewers yet</li>
+                    ) : (
+                      viewersList.map((v) => {
+                        const name = v.user?.fullName || 'User';
+                        return (
+                          <li
+                            key={`${v.userId}-${v.viewedAt}`}
+                            className="flex items-center gap-2.5 rounded-lg px-2 py-1.5"
+                          >
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 text-[11px] font-semibold text-white">
+                              {name.charAt(0).toUpperCase()}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium text-white">
+                                {name}
+                              </span>
+                              <span className="block text-[11px] text-white/65">
+                                {formatTimestamp(v.viewedAt)}
+                              </span>
+                            </span>
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
                 ) : (
-                  viewersList.map((v) => (
-                    <li key={`${v.userId}-${v.viewedAt}`}>
-                      {v.user?.fullName || 'User'} · {formatTimestamp(v.viewedAt)}
-                    </li>
-                  ))
-                )}
-              </ul>
-            ) : null}
-          </div>
+                  <p className="mt-2 text-xs text-white/70">Loading viewers…</p>
+                )
+              ) : null}
+            </div>
+          ) : null}
+        </div>
         ) : null}
       </div>
     </div>

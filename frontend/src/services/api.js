@@ -185,9 +185,17 @@ export const chatApi = {
 
 export const storiesApi = {
   list: (accessToken) => request('/stories', { accessToken }),
-  create: async (file, accessToken) => {
+  create: async (
+    { file, caption, durationSeconds, backgroundColor } = {},
+    accessToken,
+  ) => {
     const form = new FormData();
     if (file) form.append('media', file);
+    if (caption) form.append('caption', caption);
+    if (durationSeconds != null && Number.isFinite(durationSeconds)) {
+      form.append('durationSeconds', String(durationSeconds));
+    }
+    if (backgroundColor) form.append('backgroundColor', backgroundColor);
     const response = await fetch(`${API_BASE_URL}/stories`, {
       method: 'POST',
       headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
@@ -212,6 +220,8 @@ export const storiesApi = {
     request(`/stories/${storyId}`, { accessToken }),
   viewers: (storyId, accessToken) =>
     request(`/stories/${storyId}/viewers`, { accessToken }),
+  remove: (storyId, accessToken) =>
+    request(`/stories/${storyId}`, { method: 'DELETE', accessToken }),
 };
 
 export const marketplaceApi = {

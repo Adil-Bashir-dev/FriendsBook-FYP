@@ -6,6 +6,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { HealthModule } from './modules/health/health.module';
+import { MaintenanceModule } from './modules/maintenance/maintenance.module';
 import { MailModule } from './modules/mail/mail.module';
 import { MarketplaceModule } from './modules/marketplace/marketplace.module';
 import { MediaModule } from './modules/media/media.module';
@@ -37,6 +38,7 @@ import { UsersModule } from './modules/users/users.module';
     ChatModule,
     MarketplaceModule,
     HealthModule,
+    MaintenanceModule,
   ],
 })
 export class AppModule {}

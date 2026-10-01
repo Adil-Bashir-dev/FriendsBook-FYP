@@ -13,9 +13,21 @@ export const IMAGE_MIME_TYPES = [
 
 export const VIDEO_MIME_TYPES = ['video/mp4'] as const;
 
-/** M6 D2=A / FR-ST-1: JPG/PNG only, 5MB; no GIF/video stories. */
+/** Stories: JPG/PNG photos, short MP4 video, or text. */
 export const STORY_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png'] as const;
 export const STORY_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const STORY_VIDEO_MIME_TYPES = ['video/mp4'] as const;
+export const STORY_VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+export const STORY_VIDEO_MAX_DURATION_SECONDS = 30;
+export const STORY_TEXT_MAX_LENGTH = 200;
+export const STORY_TEXT_BACKGROUND_COLORS = [
+  '#312e81',
+  '#6d28d9',
+  '#9f1239',
+  '#0f766e',
+  '#c2410c',
+  '#075985',
+] as const;
 export const STORY_TTL_HOURS = 24;
 
 /** M7 D7=A / FR-RC-1 / FR-RC-4: chat text + JPG/PNG images. */

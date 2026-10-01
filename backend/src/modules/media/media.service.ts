@@ -4,8 +4,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { existsSync, mkdirSync } from 'fs';
-import { writeFile } from 'fs/promises';
-import { extname, join } from 'path';
+import { unlink, writeFile } from 'fs/promises';
+import { basename, extname, join, resolve, sep } from 'path';
 import { randomUUID } from 'crypto';
 import {
   IMAGE_MAX_BYTES,
@@ -38,7 +38,10 @@ export class MediaService {
   private readonly publicBaseUrl: string;
 
   constructor(private readonly configService: ConfigService) {
-    this.uploadRoot = join(process.cwd(), 'uploads');
+    const configuredDir = this.configService.get<string>('media.uploadDir');
+    this.uploadRoot = configuredDir?.trim()
+      ? configuredDir.trim()
+      : join(process.cwd(), 'uploads');
     if (!existsSync(this.uploadRoot)) {
       mkdirSync(this.uploadRoot, { recursive: true });
     }
@@ -94,5 +97,42 @@ export class MediaService {
       });
     }
     return saved;
+  }
+
+  /** Removes a file this service stored under /uploads. Missing files are ignored. */
+  async deleteStoredUpload(publicUrl?: string | null): Promise<void> {
+    if (!publicUrl) return;
+
+    let filename = '';
+    try {
+      const pathname = new URL(publicUrl).pathname;
+      if (!pathname.startsWith('/uploads/')) return;
+      filename = decodeURIComponent(pathname.slice('/uploads/'.length));
+    } catch {
+      return;
+    }
+
+    if (!filename || filename !== basename(filename) || filename.includes('..')) {
+      return;
+    }
+
+    const root = resolve(this.uploadRoot);
+    const fullPath = resolve(root, filename);
+    const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
+    if (fullPath !== root && !fullPath.startsWith(rootPrefix)) return;
+
+    try {
+      await unlink(fullPath);
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error &&
+        'code' in error &&
+        (error as { code?: string }).code === 'ENOENT'
+      ) {
+        return;
+      }
+      throw error;
+    }
   }
 }

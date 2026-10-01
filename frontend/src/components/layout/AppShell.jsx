@@ -15,10 +15,15 @@ import {
   reactionUpdated,
 } from '../../features/feed/feedSlice';
 import {
+  friendRequestNotificationHandled,
   notificationReceived,
   resetNotificationsState,
 } from '../../features/notifications/notificationsSlice';
-import { storyReceived } from '../../features/stories/storiesSlice';
+import {
+  storyDeleted,
+  storyReceived,
+  storyViewUpdated,
+} from '../../features/stories/storiesSlice';
 import {
   connectAppSocket,
   disconnectAppSocket,
@@ -40,9 +45,14 @@ function AppShell({ title, children }) {
 
     connectAppSocket(accessToken, {
       onNotificationNew: (payload) => dispatch(notificationReceived(payload)),
+      onNotificationHandled: (payload) =>
+        dispatch(friendRequestNotificationHandled(payload)),
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
       onReactionUpdate: (payload) => dispatch(reactionUpdated(payload)),
-      onStoryNew: (payload) => dispatch(storyReceived(payload)),
+      onStoryNew: (payload) =>
+        dispatch(storyReceived({ ...payload, currentUserId: user?.id })),
+      onStoryView: (payload) => dispatch(storyViewUpdated(payload)),
+      onStoryDeleted: (payload) => dispatch(storyDeleted(payload)),
       onChatMessage: (payload) =>
         dispatch(
           chatMessageReceived({

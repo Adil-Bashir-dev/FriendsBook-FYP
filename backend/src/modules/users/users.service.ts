@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { User, UserDocument } from './schemas/user.schema';
 
 @Injectable()
@@ -58,6 +59,28 @@ export class UsersService {
 
   async updateById(id: string, update: Partial<User>): Promise<UserDocument | null> {
     return this.userModel.findByIdAndUpdate(id, update, { new: true }).exec();
+  }
+
+  async updateProfile(userId: string, dto: UpdateProfileDto): Promise<UserDocument> {
+    const update: Partial<User> = {};
+    if (dto.fullName !== undefined) update.fullName = dto.fullName.trim();
+    if (dto.bio !== undefined) update.bio = dto.bio;
+    if (dto.location !== undefined) update.location = dto.location;
+    if (dto.interests !== undefined) {
+      update.interests = dto.interests.map((item) => item.trim()).filter(Boolean);
+    }
+    if (dto.profilePicture !== undefined) {
+      const trimmed = dto.profilePicture.trim();
+      update.profilePicture = trimmed.length > 0 ? trimmed : undefined;
+    }
+
+    const user = await this.userModel
+      .findByIdAndUpdate(userId, update, { new: true })
+      .exec();
+    if (!user || !user.isActive) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
   }
 
   toPublicUser(user: UserDocument) {

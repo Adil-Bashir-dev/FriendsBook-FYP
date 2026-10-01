@@ -5,11 +5,135 @@ const initialState = {
   rings: [],
   status: 'idle',
   createStatus: 'idle',
+  deleteStatus: 'idle',
   error: null,
   info: null,
   viewer: null,
   viewersList: null,
 };
+
+function patchStoryInRings(state, storyId, patch) {
+  state.rings = state.rings.map((ring) => ({
+    ...ring,
+    stories: ring.stories.map((story) =>
+      story.id === storyId ? { ...story, ...patch } : story,
+    ),
+  }));
+}
+
+function patchOpenViewer(state, storyId, patch) {
+  if (!state.viewer?.ring?.stories) return;
+  state.viewer = {
+    ...state.viewer,
+    ring: {
+      ...state.viewer.ring,
+      stories: state.viewer.ring.stories.map((story) =>
+        story.id === storyId ? { ...story, ...patch } : story,
+      ),
+    },
+  };
+}
+
+function removeStoryFromState(state, storyId) {
+  if (!storyId) return;
+
+  state.rings = state.rings
+    .map((ring) => {
+      const stories = ring.stories.filter((story) => story.id !== storyId);
+      return {
+        ...ring,
+        stories,
+        storyCount: stories.length,
+        hasUnseen: stories.some((story) => !story.viewerHasViewed),
+      };
+    })
+    .filter((ring) => ring.stories.length > 0);
+
+  const openStories = state.viewer?.ring?.stories;
+  if (!openStories) return;
+
+  const removedIndex = openStories.findIndex((story) => story.id === storyId);
+  if (removedIndex === -1) return;
+
+  const stories = openStories.filter((story) => story.id !== storyId);
+  if (stories.length === 0) {
+    state.viewer = null;
+    state.viewersList = null;
+    return;
+  }
+
+  let index = state.viewer.index || 0;
+  if (removedIndex < index) index -= 1;
+  if (index >= stories.length) index = stories.length - 1;
+
+  const previousId = openStories[state.viewer.index]?.id;
+  state.viewer = {
+    ...state.viewer,
+    index,
+    ring: {
+      ...state.viewer.ring,
+      stories,
+      storyCount: stories.length,
+      hasUnseen: stories.some((story) => !story.viewerHasViewed),
+    },
+  };
+  if (previousId === storyId) {
+    state.viewersList = null;
+  }
+}
+
+function storyKey(story) {
+  if (story?.id != null) return String(story.id);
+  if (story?._id != null) return String(story._id);
+  return '';
+}
+
+function markRingStoryViewed(state, storyId) {
+  const key = String(storyId || '');
+  if (!key) return;
+  state.rings = state.rings.map((ring) => {
+    let touched = false;
+    const stories = ring.stories.map((story) => {
+      if (storyKey(story) !== key) return story;
+      touched = true;
+      if (story.viewerHasViewed === true) return story;
+      return { ...story, viewerHasViewed: true, _borderOptimistic: true };
+    });
+    if (!touched) return ring;
+    return {
+      ...ring,
+      stories,
+      hasUnseen: stories.some((story) => story.viewerHasViewed !== true),
+    };
+  });
+}
+
+function revertOptimisticRingView(state, storyId) {
+  const key = String(storyId || '');
+  if (!key) return;
+  state.rings = state.rings.map((ring) => {
+    let touched = false;
+    const stories = ring.stories.map((story) => {
+      if (storyKey(story) !== key || !story._borderOptimistic) return story;
+      touched = true;
+      return { ...story, viewerHasViewed: false, _borderOptimistic: false };
+    });
+    if (!touched) return ring;
+    return {
+      ...ring,
+      stories,
+      hasUnseen: stories.some((story) => story.viewerHasViewed !== true),
+    };
+  });
+}
+
+function moveOwnRingFirst(state, userId) {
+  if (!userId) return;
+  const index = state.rings.findIndex((ring) => ring.authorId === userId);
+  if (index <= 0) return;
+  const [own] = state.rings.splice(index, 1);
+  state.rings.unshift(own);
+}
 
 function getToken(getState) {
   return getState().auth.accessToken;
@@ -28,9 +152,9 @@ export const loadStories = createAsyncThunk(
 
 export const createStory = createAsyncThunk(
   'stories/create',
-  async (file, { getState, rejectWithValue }) => {
+  async (payload, { getState, rejectWithValue }) => {
     try {
-      return await storiesApi.create(file, getToken(getState));
+      return await storiesApi.create(payload, getToken(getState));
     } catch (error) {
       return rejectWithValue({
         message: error.message,
@@ -45,6 +169,17 @@ export const viewStory = createAsyncThunk(
   async (storyId, { getState, rejectWithValue }) => {
     try {
       return await storiesApi.getOne(storyId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const deleteStory = createAsyncThunk(
+  'stories/delete',
+  async (storyId, { getState, rejectWithValue }) => {
+    try {
+      return await storiesApi.remove(storyId, getToken(getState));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -69,10 +204,37 @@ const storiesSlice = createSlice({
     clearStoriesMessages(state) {
       state.error = null;
       state.info = null;
+      state.deleteStatus = 'idle';
+    },
+    storyViewUpdated(state, action) {
+      const storyId = action.payload?.storyId;
+      const viewerCount = action.payload?.viewerCount;
+      if (!storyId || typeof viewerCount !== 'number') return;
+
+      patchStoryInRings(state, storyId, { viewerCount });
+      patchOpenViewer(state, storyId, { viewerCount });
+
+      const openId = state.viewer?.ring?.stories?.[state.viewer.index]?.id;
+      const viewer = action.payload?.viewer;
+      if (viewer?.userId && openId === storyId && Array.isArray(state.viewersList)) {
+        if (!state.viewersList.some((item) => item.userId === viewer.userId)) {
+          state.viewersList = [...state.viewersList, viewer];
+        }
+      }
+    },
+    storyDeleted(state, action) {
+      removeStoryFromState(state, action.payload?.storyId);
     },
     storyReceived(state, action) {
-      const story = action.payload?.story;
-      if (!story || story.status !== 'PUBLISHED') return;
+      const incoming = action.payload?.story;
+      if (!incoming || incoming.status !== 'PUBLISHED') return;
+      const currentUserId = action.payload?.currentUserId;
+      const story = {
+        ...incoming,
+        viewerHasViewed:
+          currentUserId != null &&
+          String(incoming.authorId) === String(currentUserId),
+      };
       const authorId = story.authorId;
       const ringIndex = state.rings.findIndex((r) => r.authorId === authorId);
       if (ringIndex === -1) {
@@ -86,6 +248,7 @@ const storiesSlice = createSlice({
           },
           ...state.rings,
         ];
+        moveOwnRingFirst(state, action.payload?.currentUserId);
         return;
       }
       const ring = state.rings[ringIndex];
@@ -93,6 +256,7 @@ const storiesSlice = createSlice({
       ring.stories = [...ring.stories, story];
       ring.storyCount = ring.stories.length;
       ring.hasUnseen = true;
+      moveOwnRingFirst(state, action.payload?.currentUserId);
     },
     openStoryViewer(state, action) {
       state.viewer = action.payload;
@@ -150,6 +314,7 @@ const storiesSlice = createSlice({
               ring.stories = [...ring.stories, story];
               ring.storyCount = ring.stories.length;
             }
+            moveOwnRingFirst(state, authorId);
           }
         }
       })
@@ -158,20 +323,44 @@ const storiesSlice = createSlice({
         state.error =
           action.payload?.message || action.payload || 'Failed to create story';
       })
+      .addCase(viewStory.pending, (state, action) => {
+        markRingStoryViewed(state, action.meta.arg);
+      })
       .addCase(viewStory.fulfilled, (state, action) => {
         const story = action.payload.story;
         if (!story) return;
+        const key = storyKey(story);
         state.rings = state.rings.map((ring) => {
-          if (ring.authorId !== story.authorId) return ring;
-          const stories = ring.stories.map((s) =>
-            s.id === story.id ? { ...s, ...story, viewerHasViewed: true } : s,
-          );
+          let touched = false;
+          const stories = ring.stories.map((item) => {
+            if (storyKey(item) !== key) return item;
+            touched = true;
+            return { ...item, ...story, id: item.id ?? story.id, viewerHasViewed: true };
+          });
+          if (!touched) return ring;
           return {
             ...ring,
             stories,
-            hasUnseen: stories.some((s) => !s.viewerHasViewed),
+            hasUnseen: stories.some((item) => item.viewerHasViewed !== true),
           };
         });
+        patchOpenViewer(state, story.id, { ...story, viewerHasViewed: true });
+      })
+      .addCase(viewStory.rejected, (state, action) => {
+        revertOptimisticRingView(state, action.meta.arg);
+      })
+      .addCase(deleteStory.pending, (state) => {
+        state.deleteStatus = 'loading';
+        state.error = null;
+      })
+      .addCase(deleteStory.fulfilled, (state, action) => {
+        state.deleteStatus = 'succeeded';
+        state.error = null;
+        removeStoryFromState(state, action.payload?.storyId);
+      })
+      .addCase(deleteStory.rejected, (state, action) => {
+        state.deleteStatus = 'failed';
+        state.error = action.payload || 'Failed to delete story';
       })
       .addCase(loadStoryViewers.fulfilled, (state, action) => {
         state.viewersList = action.payload.viewers || [];
@@ -184,6 +373,8 @@ const storiesSlice = createSlice({
 
 export const {
   clearStoriesMessages,
+  storyViewUpdated,
+  storyDeleted,
   storyReceived,
   openStoryViewer,
   closeStoryViewer,

@@ -1,17 +1,56 @@
+const UNSEEN_COLOR = '#25D366';
+const SEEN_COLOR = '#d1d5db';
+
+function storyIsUnseen(story) {
+  return story?.viewerHasViewed !== true;
+}
+
+function storyRingBackground(stories) {
+  const list = stories.length ? stories : [];
+  const count = Math.max(list.length, 1);
+  const slice = 100 / count;
+  const gap = count === 1 ? 0 : 2.2;
+  const stops = Array.from({ length: count }, (_, index) => {
+    const start = index * slice;
+    const end = (index + 1) * slice;
+    const color = storyIsUnseen(list[index]) ? UNSEEN_COLOR : SEEN_COLOR;
+    if (count === 1) return `${color} 0% 100%`;
+    const colorEnd = Math.max(start, end - gap);
+    return `${color} ${start}% ${colorEnd}%, #ffffff ${colorEnd}% ${end}%`;
+  });
+  return `conic-gradient(${stops.join(', ')})`;
+}
+
+function withOwnRingFirst(rings, currentUserId) {
+  if (!currentUserId) return rings;
+  const own = [];
+  const others = [];
+  for (const ring of rings) {
+    if (ring.authorId === currentUserId) own.push(ring);
+    else others.push(ring);
+  }
+  return [...own, ...others];
+}
+
 function StoriesBar({
   rings,
   loading,
   currentUserId,
   onAddStory,
   onOpenRing,
+  children,
 }) {
+  const orderedRings = withOwnRingFirst(rings, currentUserId);
+
   return (
-    <section className="rounded-2xl bg-white/90 p-4 ring-1 ring-slate-200">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-slate-800">Stories</h2>
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-900">
+          Stories
+        </h2>
         <button
           type="button"
-          className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
+          className="cursor-pointer rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"
           onClick={onAddStory}
         >
           Add Story
@@ -22,14 +61,15 @@ function StoriesBar({
         <p className="text-sm text-slate-500">Loading stories…</p>
       ) : null}
 
-      {!loading && rings.length === 0 ? (
+      {!loading && orderedRings.length === 0 ? (
         <p className="text-sm text-slate-500">No stories to show</p>
       ) : null}
 
-      {!loading && rings.length > 0 ? (
+      {!loading && orderedRings.length > 0 ? (
         <div className="flex gap-3 overflow-x-auto pb-1">
-          {rings.map((ring) => {
+          {orderedRings.map((ring) => {
             const isOwn = ring.authorId === currentUserId;
+            const stories = ring.stories || [];
             const label = isOwn
               ? 'Your story'
               : ring.author?.fullName?.split(' ')[0] || 'User';
@@ -37,17 +77,15 @@ function StoriesBar({
               <button
                 key={ring.authorId}
                 type="button"
-                className="flex w-16 shrink-0 flex-col items-center gap-1"
+                className="flex w-16 shrink-0 cursor-pointer flex-col items-center gap-1"
                 onClick={() => onOpenRing(ring)}
               >
-                <span
-                  className={`flex h-14 w-14 items-center justify-center rounded-full text-sm font-semibold ${
-                    ring.hasUnseen
-                      ? 'bg-gradient-to-br from-amber-400 to-rose-500 p-[2px] text-slate-900'
-                      : 'bg-slate-200 p-[2px] text-slate-700'
-                  }`}
-                >
-                  <span className="flex h-full w-full items-center justify-center rounded-full bg-white">
+                <span className="relative block h-14 w-14 shrink-0">
+                  <span
+                    className="absolute inset-0 rounded-full"
+                    style={{ background: storyRingBackground(stories) }}
+                  />
+                  <span className="absolute inset-[4px] flex items-center justify-center rounded-full bg-white text-sm font-semibold text-slate-900">
                     {(ring.author?.fullName || '?').charAt(0).toUpperCase()}
                   </span>
                 </span>
@@ -59,6 +97,8 @@ function StoriesBar({
           })}
         </div>
       ) : null}
+
+      {children}
     </section>
   );
 }

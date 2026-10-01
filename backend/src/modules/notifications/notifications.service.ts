@@ -7,6 +7,11 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import {
+  FriendRequest,
+  FriendRequestDocument,
+  FriendRequestStatus,
+} from '../friends/schemas/friend-request.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { NotificationsGateway } from './notifications.gateway';
 import {
@@ -30,6 +35,8 @@ export class NotificationsService {
     private readonly notificationModel: Model<NotificationDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @InjectModel(FriendRequest.name)
+    private readonly friendRequestModel: Model<FriendRequestDocument>,
     @Inject(forwardRef(() => NotificationsGateway))
     private readonly notificationsGateway: NotificationsGateway,
   ) {}
@@ -56,6 +63,7 @@ export class NotificationsService {
           : undefined,
       message: input.message,
       isRead: false,
+      isHandled: false,
     });
 
     const dto = await this.toDto(doc);
@@ -63,9 +71,48 @@ export class NotificationsService {
     return dto;
   }
 
+  /**
+   * Marks the original "sent you a friend request" notification so Accept/Decline
+   * cannot be offered again after the request is accepted, declined, or cancelled.
+   */
+  async markIncomingFriendRequestHandled(referenceId: string) {
+    if (!Types.ObjectId.isValid(referenceId)) return;
+
+    const docs = await this.notificationModel
+      .find({
+        referenceId: new Types.ObjectId(referenceId),
+        type: NotificationType.FRIEND_REQUEST,
+        message: { $regex: /sent you a friend request/i },
+        isHandled: { $ne: true },
+      })
+      .exec();
+    if (!docs.length) return;
+
+    await this.notificationModel
+      .updateMany(
+        { _id: { $in: docs.map((doc) => doc._id) } },
+        { $set: { isHandled: true, isRead: true } },
+      )
+      .exec();
+
+    for (const doc of docs) {
+      this.notificationsGateway.emitToUsers(
+        [doc.recipientId.toString()],
+        'notification:handled',
+        {
+          id: doc._id.toString(),
+          referenceId,
+          isHandled: true,
+          isRead: true,
+        },
+      );
+    }
+  }
+
   async listForUser(userId: string, limit = 50, skip = 0) {
     const safeLimit = Math.min(Math.max(limit, 1), 100);
     const safeSkip = Math.max(skip, 0);
+    await this.settleStaleFriendRequestNotifications(userId);
 
     const [items, unreadCount, total] = await Promise.all([
       this.notificationModel
@@ -158,6 +205,54 @@ export class NotificationsService {
     };
   }
 
+  private async settleStaleFriendRequestNotifications(userId: string) {
+    const open = await this.notificationModel
+      .find({
+        recipientId: new Types.ObjectId(userId),
+        type: NotificationType.FRIEND_REQUEST,
+        isHandled: { $ne: true },
+        message: { $regex: /sent you a friend request/i },
+        referenceId: { $exists: true, $ne: null },
+      })
+      .exec();
+    if (!open.length) return;
+
+    const referenceIds = open
+      .map((notification) => notification.referenceId)
+      .filter((id): id is Types.ObjectId => Boolean(id));
+    const stillPending = await this.friendRequestModel
+      .find({
+        _id: { $in: referenceIds },
+        receiverId: new Types.ObjectId(userId),
+        status: FriendRequestStatus.PENDING,
+        $or: [
+          { expiresAt: { $exists: false } },
+          { expiresAt: null },
+          { expiresAt: { $gt: new Date() } },
+        ],
+      })
+      .select('_id')
+      .exec();
+    const pendingIds = new Set(
+      stillPending.map((request) => request._id.toString()),
+    );
+    const staleIds = open
+      .filter(
+        (notification) =>
+          !notification.referenceId ||
+          !pendingIds.has(notification.referenceId.toString()),
+      )
+      .map((notification) => notification._id);
+    if (!staleIds.length) return;
+
+    await this.notificationModel
+      .updateMany(
+        { _id: { $in: staleIds } },
+        { $set: { isHandled: true, isRead: true } },
+      )
+      .exec();
+  }
+
   private async toDto(notification: NotificationDocument) {
     let actor = null;
     if (notification.actorId) {
@@ -183,6 +278,7 @@ export class NotificationsService {
       referenceId: notification.referenceId?.toString() ?? null,
       message: notification.message,
       isRead: notification.isRead,
+      isHandled: Boolean(notification.isHandled),
       createdAt: notification.createdAt ?? null,
       updatedAt: notification.updatedAt ?? null,
     };

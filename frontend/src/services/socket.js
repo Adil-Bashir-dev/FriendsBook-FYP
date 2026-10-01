@@ -34,6 +34,9 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('notification:new', (payload) => {
     handlers.onNotificationNew?.(payload);
   });
+  socket.on('notification:handled', (payload) => {
+    handlers.onNotificationHandled?.(payload);
+  });
   socket.on('feed:new_post', (payload) => {
     handlers.onFeedNew?.(payload);
   });
@@ -42,6 +45,12 @@ export function connectAppSocket(accessToken, handlers = {}) {
   });
   socket.on('story:new', (payload) => {
     handlers.onStoryNew?.(payload);
+  });
+  socket.on('story:view', (payload) => {
+    handlers.onStoryView?.(payload);
+  });
+  socket.on('story:deleted', (payload) => {
+    handlers.onStoryDeleted?.(payload);
   });
   socket.on('chat:message', (payload) => {
     handlers.onChatMessage?.(payload);

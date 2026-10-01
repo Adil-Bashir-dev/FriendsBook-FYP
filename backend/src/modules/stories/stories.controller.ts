@@ -1,5 +1,7 @@
 import {
+  Body,
   Controller,
+  Delete,
   Get,
   Param,
   Post,
@@ -10,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { STORY_IMAGE_MAX_BYTES } from '../../common/constants/content.constants';
+import { STORY_VIDEO_MAX_BYTES } from '../../common/constants/content.constants';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StoriesService } from './stories.service';
 
@@ -28,14 +30,33 @@ export class StoriesController {
   @UseInterceptors(
     FileInterceptor('media', {
       storage: memoryStorage(),
-      limits: { fileSize: STORY_IMAGE_MAX_BYTES },
+      limits: { fileSize: STORY_VIDEO_MAX_BYTES },
     }),
   )
   create(
     @Req() req: { user: { userId: string } },
     @UploadedFile() file: Express.Multer.File,
+    @Body('caption') caption?: string,
+    @Body('durationSeconds') durationSeconds?: string,
+    @Body('backgroundColor') backgroundColor?: string,
   ) {
-    return this.storiesService.createStory(req.user.userId, file);
+    const duration =
+      durationSeconds !== undefined && durationSeconds !== ''
+        ? Number(durationSeconds)
+        : undefined;
+    return this.storiesService.createStory(req.user.userId, file, {
+      caption,
+      durationSeconds: Number.isFinite(duration) ? duration : undefined,
+      backgroundColor,
+    });
+  }
+
+  @Delete(':id')
+  remove(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.storiesService.deleteStory(req.user.userId, id);
   }
 
   @Get(':id/viewers')

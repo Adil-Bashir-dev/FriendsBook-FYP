@@ -62,21 +62,23 @@ export class PostsService {
       (f.mimetype || '').startsWith('video/'),
     );
     if (hasVideoUpload) {
-      const blocked = await this.moderationService.evaluateForPublish({
+      const preflight = await this.moderationService.evaluateForPublish({
         contentType: 'video',
         text,
         hasVideo: true,
       });
-      throw new BadRequestException({
-        message: blocked.message,
-        moderation: {
-          outcome: blocked.outcome,
-          verdict: blocked.verdict,
-          reason: blocked.reason,
-          queueId: blocked.queueId,
-          videoBlocked: true,
-        },
-      });
+      if (preflight.outcome !== 'PUBLISH') {
+        throw new BadRequestException({
+          message: preflight.message,
+          moderation: {
+            outcome: preflight.outcome,
+            verdict: preflight.verdict,
+            reason: preflight.reason,
+            queueId: preflight.queueId,
+            videoBlocked: preflight.videoBlocked ?? false,
+          },
+        });
+      }
     }
 
     const media = await this.mediaService.saveUploads(incoming, {

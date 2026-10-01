@@ -6,11 +6,13 @@ import {
   AiProviderResult,
 } from './ai-moderation.provider';
 
-/**
- * Placeholder for a future real external AI API (D1=B).
- * Not used unless AI_MODERATION_PROVIDER=external.
- * Does not expose keys to the client; reads server env only.
- */
+type ExternalModerationResponse = {
+  verdict?: string;
+  confidenceScore?: number;
+  reason?: string;
+  message?: string;
+};
+
 @Injectable()
 export class ExternalAiModerationProvider implements AiModerationProvider {
   readonly name = 'external';
@@ -18,7 +20,7 @@ export class ExternalAiModerationProvider implements AiModerationProvider {
 
   constructor(private readonly configService: ConfigService) {}
 
-  async check(_input: AiModerationCheckInput): Promise<AiProviderResult> {
+  async check(input: AiModerationCheckInput): Promise<AiProviderResult> {
     const apiKey = this.configService.get<string>('moderation.apiKey') || '';
     const apiUrl = this.configService.get<string>('moderation.apiUrl') || '';
 
@@ -32,12 +34,75 @@ export class ExternalAiModerationProvider implements AiModerationProvider {
       };
     }
 
-    // Real HTTP integration intentionally not implemented in M5 FYP scope.
-    // Keeping this adapter documents the extension point for a later provider.
-    return {
-      status: 'API_UNAVAILABLE',
-      reason:
-        'External AI provider adapter is registered but not wired to a vendor yet',
-    };
+    const timeoutMs =
+      this.configService.get<number>('moderation.timeoutMs') ?? 3000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          contentType: input.contentType,
+          text: input.text ?? '',
+          mediaUrls: input.mediaUrls ?? [],
+          hasVideo: Boolean(input.hasVideo),
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        this.logger.warn(
+          `External AI moderation HTTP ${response.status} for ${input.contentType}`,
+        );
+        return {
+          status: 'API_UNAVAILABLE',
+          reason: `External moderation returned HTTP ${response.status}`,
+        };
+      }
+
+      const data = (await response.json()) as ExternalModerationResponse;
+      const verdict = this.normalizeVerdict(data.verdict);
+      if (!verdict) {
+        return {
+          status: 'API_UNAVAILABLE',
+          reason: 'External moderation returned an invalid verdict',
+        };
+      }
+
+      return {
+        status: 'OK',
+        verdict,
+        confidenceScore:
+          typeof data.confidenceScore === 'number' ? data.confidenceScore : 80,
+        reason:
+          data.reason ||
+          data.message ||
+          'External moderation provider completed',
+      };
+    } catch (error) {
+      const reason =
+        error instanceof Error && error.name === 'AbortError'
+          ? 'External moderation timed out'
+          : 'External moderation request failed';
+      this.logger.warn(`${reason}: ${error instanceof Error ? error.message : error}`);
+      return { status: 'API_UNAVAILABLE', reason };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private normalizeVerdict(
+    raw?: string,
+  ): 'SAFE' | 'UNSAFE' | 'LOW_CONFIDENCE' | null {
+    const value = (raw || '').toUpperCase();
+    if (value === 'SAFE' || value === 'UNSAFE' || value === 'LOW_CONFIDENCE') {
+      return value;
+    }
+    return null;
   }
 }

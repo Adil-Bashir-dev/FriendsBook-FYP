@@ -13,6 +13,7 @@ import {
 } from '../../common/constants/content.constants';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
+import { ModerationService } from '../moderation/moderation.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
@@ -40,6 +41,7 @@ export class ChatService {
     private readonly friendsService: FriendsService,
     private readonly usersService: UsersService,
     private readonly mediaService: MediaService,
+    private readonly moderationService: ModerationService,
     private readonly notificationsService: NotificationsService,
     private readonly notificationsGateway: NotificationsGateway,
   ) {}
@@ -175,6 +177,8 @@ export class ChatService {
         `Message cannot exceed ${CHAT_TEXT_MAX_LENGTH} characters.`,
       );
     }
+
+    await this.assertChatContentAllowed(text, imageUrl);
 
     let conversation: ConversationDocument;
     let recipientId: string;
@@ -473,6 +477,38 @@ export class ChatService {
     }
     state.unreadCount = 0;
     state.lastReadAt = new Date();
+  }
+
+  private async assertChatContentAllowed(text: string, imageUrl?: string) {
+    if (text) {
+      const decision = await this.moderationService.evaluateForPublish({
+        contentType: 'comment',
+        text,
+      });
+      if (decision.outcome === 'REJECT') {
+        throw new BadRequestException(decision.message);
+      }
+      if (decision.outcome === 'HOLD_PENDING') {
+        throw new BadRequestException(
+          'Your message is under review and could not be sent yet.',
+        );
+      }
+    }
+
+    if (imageUrl) {
+      const decision = await this.moderationService.evaluateForPublish({
+        contentType: 'image',
+        mediaUrls: [imageUrl],
+      });
+      if (decision.outcome === 'REJECT') {
+        throw new BadRequestException(decision.message);
+      }
+      if (decision.outcome === 'HOLD_PENDING') {
+        throw new BadRequestException(
+          'Your image is under review and could not be sent yet.',
+        );
+      }
+    }
   }
 
   private async toConversationDto(

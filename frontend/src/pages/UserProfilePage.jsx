@@ -36,6 +36,14 @@ function UserProfilePage() {
     dispatch(loadFollowing(id));
   }, [accessToken, dispatch, id, navigate]);
 
+  useEffect(() => {
+    if (!info) return undefined;
+    const timer = window.setTimeout(() => {
+      dispatch(clearFriendsMessages());
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [info, dispatch]);
+
   if (!accessToken) return null;
 
   if (!selectedProfile?.user) {

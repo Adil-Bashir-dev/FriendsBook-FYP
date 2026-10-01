@@ -83,6 +83,7 @@ describe('FriendsService', () => {
 
     notificationsService = {
       createNotification: jest.fn().mockResolvedValue({ id: 'n1' }),
+      markIncomingFriendRequestHandled: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -176,6 +177,9 @@ describe('FriendsService', () => {
 
     const result = await service.acceptRequest(receiverId, requestId);
     expect(result.message).toBe('Friend request accepted.');
+    expect(notificationsService.markIncomingFriendRequestHandled).toHaveBeenCalledWith(
+      requestId,
+    );
     expect(requestDoc.status).toBe(FriendRequestStatus.ACCEPTED);
     expect(save).toHaveBeenCalled();
     expect(notificationsService.createNotification).toHaveBeenCalledWith(
@@ -201,6 +205,9 @@ describe('FriendsService', () => {
 
     const result = await service.rejectRequest(receiverId, requestId);
     expect(result.message).toBe('Friend request declined.');
+    expect(notificationsService.markIncomingFriendRequestHandled).toHaveBeenCalledWith(
+      requestId,
+    );
     expect(notificationsService.createNotification).toHaveBeenCalled();
     expect(friendRequestModel.deleteOne).toHaveBeenCalled();
     const notifyOrder =

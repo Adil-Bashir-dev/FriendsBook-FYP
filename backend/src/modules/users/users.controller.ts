@@ -1,9 +1,11 @@
 import {
+  Body,
   Controller,
   Delete,
   Get,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -12,6 +14,7 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { FriendsService } from '../friends/friends.service';
 import { SearchUsersDto } from './dto/search-users.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { UsersService } from './users.service';
 
 @Controller('users')
@@ -29,6 +32,18 @@ export class UsersController {
       throw new NotFoundException('User not found');
     }
     return this.usersService.toPublicUser(user);
+  }
+
+  @Patch('me')
+  async updateMe(
+    @Req() req: { user: { userId: string } },
+    @Body() dto: UpdateProfileDto,
+  ) {
+    const user = await this.usersService.updateProfile(req.user.userId, dto);
+    return {
+      message: 'Profile updated.',
+      user: this.usersService.toPublicUser(user),
+    };
   }
 
   @Get('search')

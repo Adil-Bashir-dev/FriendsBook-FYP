@@ -46,6 +46,8 @@ export type ModerationDecision = {
 export class ModerationService {
   private readonly timeoutMs: number;
   private readonly confidenceThreshold: number;
+  private readonly moderationProviderName: string;
+  private readonly videoModerationEnabled: boolean;
 
   constructor(
     @Inject(AI_MODERATION_PROVIDER_TOKEN)
@@ -66,6 +68,24 @@ export class ModerationService {
     this.confidenceThreshold =
       this.configService.get<number>('moderation.confidenceThreshold') ??
       DEFAULT_MODERATION_CONFIDENCE_THRESHOLD;
+    this.moderationProviderName = (
+      this.configService.get<string>('moderation.provider') ?? 'mock'
+    ).toLowerCase();
+    this.videoModerationEnabled =
+      this.moderationProviderName === 'mock' ||
+      this.configService.get<boolean>('moderation.videoEnabled') === true;
+  }
+
+  private shouldBlockVideoPublish(input: {
+    contentType: string;
+    hasVideo?: boolean;
+  }): boolean {
+    const hasVideo =
+      input.contentType === 'reel' ||
+      input.contentType === 'video' ||
+      Boolean(input.hasVideo);
+    if (!hasVideo) return false;
+    return !this.videoModerationEnabled;
   }
 
   /**
@@ -106,12 +126,7 @@ export class ModerationService {
     contentId?: string;
     flaggedBy?: ModerationFlaggedBy;
   }): Promise<ModerationDecision> {
-    // D4=C: block reel / video publishing — no unmoderated video
-    if (
-      input.contentType === 'reel' ||
-      input.contentType === 'video' ||
-      input.hasVideo
-    ) {
+    if (this.shouldBlockVideoPublish(input)) {
       const queue = await this.queueModel.create({
         contentId: input.contentId
           ? new Types.ObjectId(input.contentId)
@@ -128,7 +143,7 @@ export class ModerationService {
         status: ModerationQueueStatus.COMPLETED,
         flaggedBy: input.flaggedBy ?? ModerationFlaggedBy.AI,
         reason:
-          'Video moderation is not available in M5; publishing blocked (D4=C)',
+          'Video moderation is not enabled; set AI_MODERATION_PROVIDER=mock or AI_MODERATION_VIDEO_ENABLED=true with a configured external provider.',
       });
       return {
         outcome: 'REJECT',
@@ -146,7 +161,10 @@ export class ModerationService {
       contentType: input.contentType,
       text: input.text,
       mediaUrls: input.mediaUrls,
-      hasVideo: false,
+      hasVideo:
+        input.contentType === 'reel' ||
+        input.contentType === 'video' ||
+        Boolean(input.hasVideo),
     };
 
     const providerResult = await this.runProviderWithTimeout(checkInput);

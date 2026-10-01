@@ -5,8 +5,12 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { VIDEO_MAX_DURATION_SECONDS } from '../../common/constants/content.constants';
+import {
+  POST_TEXT_MAX_LENGTH,
+  VIDEO_MAX_DURATION_SECONDS,
+} from '../../common/constants/content.constants';
 import { FriendsService } from '../friends/friends.service';
+import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
 import { UsersService } from '../users/users.service';
 import { Reel, ReelDocument, ReelStatus } from './schemas/reel.schema';
@@ -18,6 +22,7 @@ export class ReelsService {
     private readonly usersService: UsersService,
     private readonly friendsService: FriendsService,
     private readonly moderationService: ModerationService,
+    private readonly mediaService: MediaService,
   ) {}
 
   async createReel(
@@ -30,6 +35,13 @@ export class ReelsService {
       throw new BadRequestException('A reel video file is required.');
     }
 
+    const text = (caption || '').trim();
+    if (text.length > POST_TEXT_MAX_LENGTH) {
+      throw new BadRequestException(
+        `Reel caption cannot exceed ${POST_TEXT_MAX_LENGTH} characters.`,
+      );
+    }
+
     if (
       durationSeconds !== undefined &&
       durationSeconds > VIDEO_MAX_DURATION_SECONDS
@@ -39,22 +51,91 @@ export class ReelsService {
       );
     }
 
-    // D4=C: block before persist — no unmoderated video publishing
-    const blocked = await this.moderationService.evaluateForPublish({
+    const preflight = await this.moderationService.evaluateForPublish({
       contentType: 'reel',
-      text: caption,
+      text,
       hasVideo: true,
     });
-    throw new BadRequestException({
-      message: blocked.message,
-      moderation: {
-        outcome: blocked.outcome,
-        verdict: blocked.verdict,
-        reason: blocked.reason,
-        queueId: blocked.queueId,
-        videoBlocked: true,
-      },
+    if (preflight.outcome !== 'PUBLISH') {
+      throw new BadRequestException({
+        message: preflight.message,
+        moderation: {
+          outcome: preflight.outcome,
+          verdict: preflight.verdict,
+          reason: preflight.reason,
+          queueId: preflight.queueId,
+          videoBlocked: preflight.videoBlocked ?? false,
+        },
+      });
+    }
+
+    const [stored] = await this.mediaService.saveUploads([file], {
+      allowImages: false,
+      allowVideo: true,
     });
+    if (!stored || stored.kind !== 'video') {
+      throw new BadRequestException('A valid reel video file is required.');
+    }
+
+    const decision = await this.moderationService.evaluateForPublish({
+      contentType: 'reel',
+      text,
+      mediaUrls: [stored.url],
+      hasVideo: true,
+    });
+
+    if (decision.outcome === 'REJECT') {
+      throw new BadRequestException({
+        message: decision.message,
+        moderation: {
+          outcome: decision.outcome,
+          verdict: decision.verdict,
+          reason: decision.reason,
+          queueId: decision.queueId,
+        },
+      });
+    }
+
+    if (decision.outcome === 'HOLD_PENDING') {
+      const pending = await this.reelModel.create({
+        authorId: new Types.ObjectId(authorId),
+        caption: text,
+        videoUrl: stored.url,
+        likes: [],
+        views: 0,
+        isDeleted: false,
+        status: ReelStatus.PENDING_MODERATION,
+      });
+      await this.moderationService.attachContentId(
+        decision.queueId,
+        pending._id.toString(),
+      );
+      return {
+        message: decision.message,
+        moderation: {
+          outcome: decision.outcome,
+          verdict: decision.verdict,
+          reason: decision.reason,
+          queueId: decision.queueId,
+        },
+        reel: await this.toReelDto(pending, authorId),
+      };
+    }
+
+    const created = await this.reelModel.create({
+      authorId: new Types.ObjectId(authorId),
+      caption: text,
+      videoUrl: stored.url,
+      likes: [],
+      views: 0,
+      isDeleted: false,
+      status: ReelStatus.PUBLISHED,
+    });
+
+    return {
+      message: 'Reel published.',
+      reel: await this.toReelDto(created, authorId),
+    };
   }
 
   async listReels(viewerId: string, limit = 20, skip = 0) {

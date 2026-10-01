@@ -5,6 +5,8 @@ export type StoryDocument = HydratedDocument<Story>;
 
 export enum StoryMediaType {
   IMAGE = 'image',
+  VIDEO = 'video',
+  TEXT = 'text',
 }
 
 /** M6 D6=C: pending follows M5 post pattern; only PUBLISHED appears in public bar. */
@@ -27,7 +29,7 @@ export class Story {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
   authorId!: Types.ObjectId;
 
-  @Prop({ required: true })
+  @Prop({ required: false, default: '' })
   mediaUrl!: string;
 
   @Prop({
@@ -36,6 +38,17 @@ export class Story {
     default: StoryMediaType.IMAGE,
   })
   mediaType!: StoryMediaType;
+
+  /** Story text, or an optional caption on a photo or video. */
+  @Prop({ required: false, default: '' })
+  caption!: string;
+
+  /** Background for text-only stories. Empty for photo and video stories. */
+  @Prop({ required: false, default: '' })
+  backgroundColor!: string;
+
+  @Prop({ required: false })
+  durationSeconds?: number;
 
   @Prop({ type: [StoryViewerEntry], default: [] })
   viewers!: StoryViewerEntry[];

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -10,6 +10,7 @@ import {
 import {
   clearAllNotifications,
   clearNotificationsMessages,
+  friendRequestNotificationHandled,
   loadNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -22,7 +23,18 @@ function isActionableFriendRequest(notification) {
     notification.type === 'friend_request' &&
     typeof notification.message === 'string' &&
     notification.message.toLowerCase().includes('sent you a friend request') &&
-    !!notification.referenceId
+    !!notification.referenceId &&
+    !notification.isHandled
+  );
+}
+
+function requestAlreadySettled(message) {
+  const text = String(message || '').toLowerCase();
+  return (
+    text.includes('not found') ||
+    text.includes('not pending') ||
+    text.includes('expired') ||
+    text.includes('already')
   );
 }
 
@@ -33,11 +45,24 @@ function NotificationsBell() {
   const { items, unreadCount, panelOpen, status, error, info } = useSelector(
     (state) => state.notifications,
   );
+  const [requestPopup, setRequestPopup] = useState(null);
+  const [popupBusy, setPopupBusy] = useState(false);
+  const [popupError, setPopupError] = useState('');
 
   useEffect(() => {
     if (!accessToken) return;
     dispatch(loadNotifications());
   }, [accessToken, dispatch]);
+
+  useEffect(() => {
+    if (!requestPopup) return;
+    const current = items.find((item) => item.id === requestPopup.id);
+    if (!current || !isActionableFriendRequest(current)) {
+      setRequestPopup(null);
+      setPopupBusy(false);
+      setPopupError('');
+    }
+  }, [items, requestPopup]);
 
   const openPanel = () => {
     dispatch(togglePanel());
@@ -54,6 +79,13 @@ function NotificationsBell() {
   };
 
   const onOpenItem = (notification) => {
+    if (isActionableFriendRequest(notification)) {
+      onMarkRead(notification);
+      setPopupError('');
+      setPopupBusy(false);
+      setRequestPopup(notification);
+      return;
+    }
     onMarkRead(notification);
     if (notification.actorId && notification.actorId !== user?.id) {
       dispatch(setPanelOpen(false));
@@ -61,19 +93,40 @@ function NotificationsBell() {
     }
   };
 
-  const onAccept = async (notification) => {
-    if (!notification.referenceId) return;
-    await dispatch(acceptFriendRequest(notification.referenceId));
-    onMarkRead(notification);
-    dispatch(loadFriends());
-    dispatch(loadRequests());
-    dispatch(loadNotifications());
+  const closePopup = () => {
+    setRequestPopup(null);
+    setPopupBusy(false);
+    setPopupError('');
   };
 
-  const onDecline = async (notification) => {
-    if (!notification.referenceId) return;
-    await dispatch(rejectFriendRequest(notification.referenceId));
-    onMarkRead(notification);
+  const onRespond = async (action) => {
+    if (!requestPopup?.referenceId || popupBusy) return;
+    setPopupBusy(true);
+    setPopupError('');
+    const result = await dispatch(action(requestPopup.referenceId));
+    const rejected =
+      acceptFriendRequest.rejected.match(result) ||
+      rejectFriendRequest.rejected.match(result);
+    if (rejected) {
+      const message = result.payload || 'Could not update this request.';
+      if (requestAlreadySettled(message)) {
+        dispatch(
+          friendRequestNotificationHandled({
+            id: requestPopup.id,
+            referenceId: requestPopup.referenceId,
+          }),
+        );
+        closePopup();
+        dispatch(loadFriends());
+        dispatch(loadRequests());
+        dispatch(loadNotifications());
+        return;
+      }
+      setPopupError(String(message));
+      setPopupBusy(false);
+      return;
+    }
+    closePopup();
     dispatch(loadFriends());
     dispatch(loadRequests());
     dispatch(loadNotifications());
@@ -154,29 +207,61 @@ function NotificationsBell() {
                     onClick={() => onOpenItem(notification)}
                   >
                     {notification.message}
+                    {actionable ? (
+                      <span className="mt-1 block text-xs font-medium text-slate-500">
+                        Open to accept or decline
+                      </span>
+                    ) : null}
                   </button>
-                  {actionable ? (
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        className="rounded bg-slate-900 px-2 py-1 text-xs text-white"
-                        onClick={() => onAccept(notification)}
-                      >
-                        Accept
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-700"
-                        onClick={() => onDecline(notification)}
-                      >
-                        Decline
-                      </button>
-                    </div>
-                  ) : null}
                 </li>
               );
             })}
           </ul>
+        </div>
+      ) : null}
+
+      {requestPopup ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="friend-request-title"
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+          >
+            <h2 id="friend-request-title" className="text-base font-semibold text-slate-900">
+              Friend request
+            </h2>
+            <p className="mt-2 text-sm text-slate-700">{requestPopup.message}</p>
+            {popupError ? (
+              <p className="mt-3 text-sm text-rose-600">{popupError}</p>
+            ) : null}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-60"
+                disabled={popupBusy}
+                onClick={closePopup}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 disabled:opacity-60"
+                disabled={popupBusy}
+                onClick={() => onRespond(rejectFriendRequest)}
+              >
+                {popupBusy ? 'Saving…' : 'Decline'}
+              </button>
+              <button
+                type="button"
+                className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
+                disabled={popupBusy}
+                onClick={() => onRespond(acceptFriendRequest)}
+              >
+                {popupBusy ? 'Saving…' : 'Accept'}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
     </div>

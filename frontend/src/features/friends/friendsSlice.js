@@ -193,12 +193,21 @@ const friendsSlice = createSlice({
       .addCase(sendFriendRequest.rejected, rejected)
       .addCase(acceptFriendRequest.fulfilled, (state, action) => {
         state.info = action.payload.message;
+        const id = action.meta.arg;
+        state.incoming = state.incoming.filter((request) => request.id !== id);
+        state.outgoing = state.outgoing.filter((request) => request.id !== id);
       })
       .addCase(rejectFriendRequest.fulfilled, (state, action) => {
         state.info = action.payload.message;
+        const id = action.meta.arg;
+        state.incoming = state.incoming.filter((request) => request.id !== id);
+        state.outgoing = state.outgoing.filter((request) => request.id !== id);
       })
       .addCase(cancelFriendRequest.fulfilled, (state, action) => {
         state.info = action.payload.message;
+        const id = action.meta.arg;
+        state.incoming = state.incoming.filter((request) => request.id !== id);
+        state.outgoing = state.outgoing.filter((request) => request.id !== id);
       })
       .addCase(loadUserProfile.fulfilled, (state, action) => {
         state.selectedProfile = action.payload;

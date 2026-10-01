@@ -3,53 +3,95 @@ import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { FriendsService } from '../friends/friends.service';
+import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
 import { UsersService } from '../users/users.service';
 import { ReelsService } from './reels.service';
-import { Reel } from './schemas/reel.schema';
+import { Reel, ReelStatus } from './schemas/reel.schema';
 
 describe('ReelsService', () => {
   let service: ReelsService;
-  let moderationService: { evaluateForPublish: jest.Mock };
+  let moderationService: { evaluateForPublish: jest.Mock; attachContentId: jest.Mock };
+  let mediaService: { saveUploads: jest.Mock };
   let reelModel: { create: jest.Mock };
 
   beforeEach(async () => {
-    reelModel = { create: jest.fn() };
+    reelModel = {
+      create: jest.fn().mockImplementation(async (doc) => ({
+        ...doc,
+        _id: new Types.ObjectId(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
+    };
+    mediaService = {
+      saveUploads: jest.fn().mockResolvedValue([
+        {
+          url: 'http://localhost:3000/uploads/reel.mp4',
+          mimeType: 'video/mp4',
+          size: 1000,
+          kind: 'video',
+        },
+      ]),
+    };
     moderationService = {
       evaluateForPublish: jest.fn().mockResolvedValue({
-        outcome: 'REJECT',
-        verdict: 'UNSAFE',
-        reason: 'video blocked',
-        message: 'Video moderation is not available yet.',
+        outcome: 'PUBLISH',
+        verdict: 'SAFE',
+        reason: 'ok',
+        message: 'ok',
         queueId: new Types.ObjectId().toString(),
-        videoBlocked: true,
       }),
+      attachContentId: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ReelsService,
         { provide: getModelToken(Reel.name), useValue: reelModel },
-        { provide: UsersService, useValue: {} },
+        { provide: UsersService, useValue: { findById: jest.fn().mockResolvedValue(null) } },
         { provide: FriendsService, useValue: {} },
         { provide: ModerationService, useValue: moderationService },
+        { provide: MediaService, useValue: mediaService },
       ],
     }).compile();
 
     service = module.get(ReelsService);
   });
 
-  it('blocks reel publishing and never persists a Reel (D4=C)', async () => {
+  it('publishes a reel when moderation passes', async () => {
+    const result = await service.createReel(
+      new Types.ObjectId().toString(),
+      'my reel',
+      { mimetype: 'video/mp4', originalname: 'r.mp4', buffer: Buffer.from('x') } as Express.Multer.File,
+    );
+
+    expect(result.message).toMatch(/published/i);
+    expect(reelModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: ReelStatus.PUBLISHED,
+        caption: 'my reel',
+      }),
+    );
+    expect(moderationService.evaluateForPublish).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects unsafe reel captions before upload', async () => {
+    moderationService.evaluateForPublish.mockResolvedValueOnce({
+      outcome: 'REJECT',
+      verdict: 'UNSAFE',
+      reason: 'unsafe',
+      message: 'blocked',
+      queueId: new Types.ObjectId().toString(),
+    });
+
     await expect(
       service.createReel(
         new Types.ObjectId().toString(),
-        'my reel',
-        { mimetype: 'video/mp4', originalname: 'r.mp4' } as Express.Multer.File,
+        'hate speech',
+        { mimetype: 'video/mp4', originalname: 'r.mp4', buffer: Buffer.from('x') } as Express.Multer.File,
       ),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(reelModel.create).not.toHaveBeenCalled();
-    expect(moderationService.evaluateForPublish).toHaveBeenCalledWith(
-      expect.objectContaining({ contentType: 'reel', hasVideo: true }),
-    );
+    expect(mediaService.saveUploads).not.toHaveBeenCalled();
   });
 });

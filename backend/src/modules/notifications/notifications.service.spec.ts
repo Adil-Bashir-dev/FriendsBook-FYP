@@ -3,6 +3,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { User } from '../users/schemas/user.schema';
+import { FriendRequest } from '../friends/schemas/friend-request.schema';
 import { NotificationsGateway } from './notifications.gateway';
 import { NotificationsService } from './notifications.service';
 import {
@@ -27,7 +28,8 @@ describe('NotificationsService', () => {
     deleteMany: jest.Mock;
   };
   let userModel: { findById: jest.Mock };
-  let gateway: { emitNotificationNew: jest.Mock };
+  let gateway: { emitNotificationNew: jest.Mock; emitToUsers: jest.Mock };
+  let friendRequestModel: { find: jest.Mock };
 
   beforeEach(async () => {
     notificationModel = {
@@ -48,13 +50,21 @@ describe('NotificationsService', () => {
         }),
       }),
     };
-    gateway = { emitNotificationNew: jest.fn() };
+    gateway = { emitNotificationNew: jest.fn(), emitToUsers: jest.fn() };
+    friendRequestModel = {
+      find: jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([]),
+        }),
+      }),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         NotificationsService,
         { provide: getModelToken(Notification.name), useValue: notificationModel },
         { provide: getModelToken(User.name), useValue: userModel },
+        { provide: getModelToken(FriendRequest.name), useValue: friendRequestModel },
         { provide: NotificationsGateway, useValue: gateway },
       ],
     }).compile();
@@ -93,7 +103,11 @@ describe('NotificationsService', () => {
   });
 
   it('lists notifications with unread count', async () => {
-    notificationModel.find.mockReturnValue({
+    notificationModel.find
+      .mockReturnValueOnce({
+        exec: jest.fn().mockResolvedValue([]),
+      })
+      .mockReturnValueOnce({
       sort: jest.fn().mockReturnValue({
         skip: jest.fn().mockReturnValue({
           limit: jest.fn().mockReturnValue({
