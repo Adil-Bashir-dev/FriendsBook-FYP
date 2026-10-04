@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Heart, MoreVertical } from 'lucide-react';
+import { Eye, Heart, MoreVertical, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
@@ -288,23 +288,25 @@ function StoryViewer() {
                 <button
                   type="button"
                   role="menuitem"
-                  className="block w-full px-3 py-2 text-left hover:bg-white/10"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10"
                   onClick={(event) => {
                     event.stopPropagation();
                     setMenuOpen(false);
                     dispatch(closeStoryViewer());
                   }}
                 >
+                  <X className="h-4 w-4" />
                   Close
                 </button>
                 {isOwner ? (
                   <button
                     type="button"
                     role="menuitem"
-                    className="block w-full px-3 py-2 text-left hover:bg-white/10 disabled:opacity-60"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10 disabled:opacity-60"
                     disabled={deleteStatus === 'loading'}
                     onClick={onDelete}
                   >
+                    <Trash2 className="h-4 w-4" />
                     {deleteStatus === 'loading' ? 'Deleting…' : 'Delete story'}
                   </button>
                 ) : null}
@@ -312,9 +314,10 @@ function StoryViewer() {
                   <button
                     type="button"
                     role="menuitem"
-                    className="block w-full px-3 py-2 text-left hover:bg-white/10"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-white/10"
                     onClick={toggleMute}
                   >
+                    {muted ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
                     {muted ? 'Unmute' : 'Mute'}
                   </button>
                 ) : null}
@@ -374,37 +377,24 @@ function StoryViewer() {
           onDragStart={(event) => event.preventDefault()}
         />
 
-        {isOwner || (!isText && current.caption) ? (
-        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2 bg-gradient-to-t from-black/75 to-transparent px-3 pb-4 pt-10">
-          {!isText && current.caption ? (
-            <p className="mx-auto w-full max-w-sm rounded-xl bg-black/60 px-3 py-2 text-center text-sm leading-snug text-white shadow-lg ring-1 ring-white/20 backdrop-blur-md">
-              {current.caption}
-            </p>
-          ) : null}
+        {!isText && current.caption ? (
+        <div
+          className={`pointer-events-none absolute inset-x-0 z-20 bg-gradient-to-t from-black/75 to-transparent px-3 ${
+            isOwner ? 'bottom-14 pb-2 pt-8' : 'bottom-0 pb-4 pt-10'
+          }`}
+        >
+          <p className="mx-auto w-full max-w-sm rounded-xl bg-black/60 px-3 py-2 text-center text-sm leading-snug text-white shadow-lg ring-1 ring-white/20 backdrop-blur-md">
+            {current.caption}
+          </p>
+        </div>
+        ) : null}
 
-          {isOwner ? (
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium">
-                  Viewers ({current.viewerCount ?? 0})
-                </span>
-                <button
-                  type="button"
-                  aria-label={viewersOpen ? 'Hide viewers' : 'Show viewers'}
-                  aria-expanded={viewersOpen}
-                  className="rounded-full bg-white/15 p-1"
-                  onClick={toggleViewers}
-                >
-                  {viewersOpen ? (
-                    <ChevronDown className="h-4 w-4" />
-                  ) : (
-                    <ChevronUp className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
+        {isOwner ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center">
+            <div className="relative">
               {viewersOpen ? (
                 viewersList ? (
-                  <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto overscroll-contain rounded-xl bg-black/40 p-1.5 text-xs ring-1 ring-white/15 sm:max-h-44">
+                  <ul className="story-viewers-up pointer-events-auto absolute bottom-full left-1/2 mb-2 max-h-36 w-[min(18rem,calc(100vw-3rem))] space-y-1 overflow-y-auto overscroll-contain rounded-xl bg-black p-1.5 text-xs ring-1 ring-white/15 sm:max-h-44">
                     {viewersList.length === 0 ? (
                       <li className="px-2 py-2 text-white/70">No viewers yet</li>
                     ) : (
@@ -438,12 +428,23 @@ function StoryViewer() {
                     )}
                   </ul>
                 ) : (
-                  <p className="mt-2 text-xs text-white/70">Loading viewers…</p>
+                  <p className="pointer-events-none absolute bottom-full left-1/2 mb-2 -translate-x-1/2 text-xs text-white/70">
+                    Loading viewers…
+                  </p>
                 )
               ) : null}
+              <button
+                type="button"
+                aria-label={viewersOpen ? 'Hide viewers' : 'Show viewers'}
+                aria-expanded={viewersOpen}
+                className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-sm font-medium text-white ring-1 ring-white/20"
+                onClick={toggleViewers}
+              >
+                <Eye className="h-4 w-4" />
+                {current.viewerCount ?? 0}
+              </button>
             </div>
-          ) : null}
-        </div>
+          </div>
         ) : null}
       </div>
     </div>
