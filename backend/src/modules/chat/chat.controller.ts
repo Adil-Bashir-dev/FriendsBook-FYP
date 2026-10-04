@@ -12,7 +12,11 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { CHAT_IMAGE_MAX_BYTES } from '../../common/constants/content.constants';
+import {
+  CHAT_AUDIO_MAX_BYTES,
+  CHAT_IMAGE_MAX_BYTES,
+  CHAT_VIDEO_MAX_BYTES,
+} from '../../common/constants/content.constants';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ChatService } from './chat.service';
 
@@ -46,6 +50,43 @@ export class ChatController {
     @UploadedFile() file: Express.Multer.File,
   ) {
     return this.chatService.uploadChatImage(req.user.userId, file);
+  }
+
+  @Post('video')
+  @UseInterceptors(
+    FileInterceptor('video', {
+      storage: memoryStorage(),
+      limits: { fileSize: CHAT_VIDEO_MAX_BYTES },
+    }),
+  )
+  uploadVideo(
+    @Req() req: { user: { userId: string } },
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.chatService.uploadChatVideo(req.user.userId, file);
+  }
+
+  @Post('audio')
+  @UseInterceptors(
+    FileInterceptor('audio', {
+      storage: memoryStorage(),
+      limits: { fileSize: CHAT_AUDIO_MAX_BYTES },
+    }),
+  )
+  uploadAudio(
+    @Req() req: { user: { userId: string } },
+    @UploadedFile() file: Express.Multer.File,
+    @Body('durationSeconds') durationSeconds?: string,
+  ) {
+    const duration =
+      durationSeconds !== undefined && durationSeconds !== ''
+        ? Number(durationSeconds)
+        : undefined;
+    return this.chatService.uploadChatAudio(
+      req.user.userId,
+      file,
+      Number.isFinite(duration) ? duration : undefined,
+    );
   }
 
   @Post()

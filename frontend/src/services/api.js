@@ -183,6 +183,51 @@ export const chatApi = {
     }
     return data;
   },
+  uploadVideo: async (file, accessToken) => {
+    const form = new FormData();
+    form.append('video', file);
+    const response = await fetch(`${API_BASE_URL}/conversations/video`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const rawMessage = data?.message;
+      const message = Array.isArray(rawMessage)
+        ? rawMessage.join(', ')
+        : rawMessage || 'Failed to upload video';
+      throw Object.assign(new Error(message), {
+        status: response.status,
+        data,
+      });
+    }
+    return data;
+  },
+  uploadAudio: async (file, durationSeconds, accessToken) => {
+    const form = new FormData();
+    form.append('audio', file);
+    if (durationSeconds != null && Number.isFinite(durationSeconds)) {
+      form.append('durationSeconds', String(durationSeconds));
+    }
+    const response = await fetch(`${API_BASE_URL}/conversations/audio`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const rawMessage = data?.message;
+      const message = Array.isArray(rawMessage)
+        ? rawMessage.join(', ')
+        : rawMessage || 'Failed to upload audio';
+      throw Object.assign(new Error(message), {
+        status: response.status,
+        data,
+      });
+    }
+    return data;
+  },
 };
 
 export const storiesApi = {

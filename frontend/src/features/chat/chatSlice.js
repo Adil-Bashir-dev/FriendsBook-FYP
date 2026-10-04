@@ -43,6 +43,33 @@ function getToken(getState) {
   return getState().auth.accessToken;
 }
 
+function applyDeletedPlaceholder(state, message) {
+  const conversationId = message?.conversationId;
+  const messageId = message?.id;
+  if (!conversationId || !messageId) return;
+  const placeholder = {
+    ...message,
+    deleted: true,
+    content: '',
+    imageUrl: null,
+    videoUrl: null,
+    audioUrl: null,
+  };
+  const list = state.messagesByConversation[conversationId] || [];
+  const index = list.findIndex((item) => item.id === messageId);
+  if (index >= 0) {
+    const next = list.slice();
+    next[index] = {
+      ...placeholder,
+      createdAt: list[index].createdAt || placeholder.createdAt,
+      status: list[index].status || placeholder.status,
+    };
+    state.messagesByConversation[conversationId] = next;
+    return;
+  }
+  state.messagesByConversation[conversationId] = [...list, placeholder].sort(byTime);
+}
+
 function recomputeUnread(conversations) {
   return (conversations || []).reduce(
     (sum, c) => sum + Math.max(0, c.unreadCount || 0),
@@ -132,7 +159,7 @@ export const loadMessages = createAsyncThunk(
 export const sendChatMessage = createAsyncThunk(
   'chat/send',
   async (
-    { conversationId, recipientId, content, imageUrl },
+    { conversationId, recipientId, content, imageUrl, videoUrl, audioUrl },
     { dispatch, getState, rejectWithValue },
   ) => {
     const socket = getAppSocket();
@@ -148,6 +175,8 @@ export const sendChatMessage = createAsyncThunk(
             senderId: currentUserId,
             content: content || '',
             imageUrl: imageUrl || null,
+            videoUrl: videoUrl || null,
+            audioUrl: audioUrl || null,
             status: 'sent',
             createdAt: new Date().toISOString(),
             pending: true,
@@ -172,6 +201,8 @@ export const sendChatMessage = createAsyncThunk(
           recipientId,
           content,
           imageUrl,
+          videoUrl,
+          audioUrl,
           clientMessageId,
         },
         (err, response) => {
@@ -219,6 +250,66 @@ export const loadConversationIfMissing = createAsyncThunk(
     const known = getState().chat.conversations.some((c) => c.id === conversationId);
     if (known) return null;
     return dispatch(loadConversations());
+  },
+);
+
+export const editChatMessage = createAsyncThunk(
+  'chat/edit',
+  async ({ messageId, content }, { rejectWithValue }) => {
+    const socket = getAppSocket();
+    if (!socket?.connected) {
+      return rejectWithValue('Chat is currently unavailable. Please try again later.');
+    }
+    return new Promise((resolve) => {
+      socket.timeout(8000).emit('chat:edit', { messageId, content }, (err, response) => {
+        if (err || !response?.ok) {
+          resolve(rejectWithValue(response?.error || 'Failed to edit message'));
+          return;
+        }
+        resolve(response);
+      });
+    });
+  },
+);
+
+export const deleteChatMessage = createAsyncThunk(
+  'chat/delete',
+  async ({ messageId }, { rejectWithValue }) => {
+    const socket = getAppSocket();
+    if (!socket?.connected) {
+      return rejectWithValue('Chat is currently unavailable. Please try again later.');
+    }
+    return new Promise((resolve) => {
+      socket.timeout(8000).emit('chat:delete', { messageId }, (err, response) => {
+        if (err || !response?.ok) {
+          resolve(rejectWithValue(response?.error || 'Failed to delete message'));
+          return;
+        }
+        resolve(response);
+      });
+    });
+  },
+);
+
+export const uploadChatAudio = createAsyncThunk(
+  'chat/uploadAudio',
+  async ({ file, durationSeconds }, { getState, rejectWithValue }) => {
+    try {
+      return await chatApi.uploadAudio(file, durationSeconds, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const uploadChatVideo = createAsyncThunk(
+  'chat/uploadVideo',
+  async (file, { getState, rejectWithValue }) => {
+    try {
+      return await chatApi.uploadVideo(file, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
   },
 );
 
@@ -291,6 +382,43 @@ const chatSlice = createSlice({
       }
       state.totalUnread = recomputeUnread(state.conversations);
     },
+    chatMessageUpdated(state, action) {
+      const message = action.payload?.message;
+      const conversationId = message?.conversationId || action.payload?.conversationId;
+      if (!message?.id || !conversationId) return;
+      const list = state.messagesByConversation[conversationId] || [];
+      state.messagesByConversation[conversationId] = list.map((item) =>
+        item.id === message.id ? { ...item, ...message } : item,
+      );
+      const idx = state.conversations.findIndex((conversation) => conversation.id === conversationId);
+      if (idx >= 0 && state.conversations[idx].lastMessage?.id === message.id) {
+        state.conversations[idx] = {
+          ...state.conversations[idx],
+          lastMessage: { ...state.conversations[idx].lastMessage, ...message },
+        };
+      }
+    },
+    chatMessageDeleted(state, action) {
+      const { conversationId, messageId, message, lastMessage, unreadByUser, currentUserId } =
+        action.payload || {};
+      if (!conversationId || !messageId) return;
+      applyDeletedPlaceholder(
+        state,
+        message || { id: messageId, conversationId, deleted: true, content: '' },
+      );
+      const idx = state.conversations.findIndex((conversation) => conversation.id === conversationId);
+      if (idx >= 0) {
+        const next = { ...state.conversations[idx] };
+        if (Object.prototype.hasOwnProperty.call(action.payload, 'lastMessage')) {
+          next.lastMessage = lastMessage;
+        }
+        if (currentUserId && unreadByUser && unreadByUser[currentUserId] != null) {
+          next.unreadCount = Math.max(0, unreadByUser[currentUserId] || 0);
+        }
+        state.conversations[idx] = next;
+      }
+      state.totalUnread = recomputeUnread(state.conversations);
+    },
     chatMessageFailed(state, action) {
       const { conversationId, clientMessageId } = action.payload || {};
       if (!conversationId || !clientMessageId) return;
@@ -322,10 +450,38 @@ const chatSlice = createSlice({
         state.totalUnread = recomputeUnread(state.conversations);
       }
       for (const message of action.payload?.messages || []) {
+        if (!message?.deleted) continue;
+        applyDeletedPlaceholder(state, message);
+        const idx = state.conversations.findIndex(
+          (conversation) => conversation.id === message.conversationId,
+        );
+        if (idx >= 0 && state.conversations[idx].lastMessage?.id === message.id) {
+          state.conversations[idx] = {
+            ...state.conversations[idx],
+            lastMessage: {
+              ...state.conversations[idx].lastMessage,
+              ...message,
+              deleted: true,
+              content: '',
+              imageUrl: null,
+              videoUrl: null,
+              audioUrl: null,
+            },
+          };
+        }
+      }
+      for (const message of action.payload?.messages || []) {
         const conversationId = message?.conversationId;
-        if (!conversationId) continue;
+        if (!conversationId || message.deleted) continue;
         const list = state.messagesByConversation[conversationId] || [];
         state.messagesByConversation[conversationId] = mergeMessages(list, [message]);
+        const idx = state.conversations.findIndex((conversation) => conversation.id === conversationId);
+        if (idx >= 0 && state.conversations[idx].lastMessage?.id === message.id) {
+          state.conversations[idx] = {
+            ...state.conversations[idx],
+            lastMessage: { ...state.conversations[idx].lastMessage, ...message },
+          };
+        }
       }
     },
     clearFriendMatches(state) {
@@ -432,8 +588,20 @@ const chatSlice = createSlice({
       .addCase(sendChatMessage.rejected, (state, action) => {
         state.error = action.payload || 'Failed to send message';
       })
+      .addCase(editChatMessage.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to edit message';
+      })
+      .addCase(deleteChatMessage.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to delete message';
+      })
       .addCase(uploadChatImage.rejected, (state, action) => {
         state.error = action.payload || 'Failed to upload image';
+      })
+      .addCase(uploadChatVideo.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to upload video';
+      })
+      .addCase(uploadChatAudio.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to upload audio';
       })
       .addCase(loadChatFriendDirectory.pending, (state) => {
         if (state.friendDirectory.length === 0) {
@@ -468,6 +636,8 @@ export const {
   clearChatMessages,
   setActiveConversation,
   chatMessageReceived,
+  chatMessageUpdated,
+  chatMessageDeleted,
   chatMessageFailed,
   chatSyncReceived,
   clearFriendMatches,

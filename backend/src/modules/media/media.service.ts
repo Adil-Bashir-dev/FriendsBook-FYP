@@ -18,7 +18,7 @@ export type StoredMedia = {
   url: string;
   mimeType: string;
   size: number;
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'audio';
 };
 
 export type SaveUploadsOptions = {
@@ -30,6 +30,9 @@ export type SaveUploadsOptions = {
   imageMaxBytes?: number;
   videoMimeTypes?: readonly string[];
   videoMaxBytes?: number;
+  allowAudio?: boolean;
+  audioMimeTypes?: readonly string[];
+  audioMaxBytes?: number;
 };
 
 @Injectable()
@@ -64,9 +67,13 @@ export class MediaService {
 
     const saved: StoredMedia[] = [];
     for (const file of files) {
-      const mime = file.mimetype;
+      const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
       const isImage = (imageMimes as readonly string[]).includes(mime);
       const isVideo = (videoMimes as readonly string[]).includes(mime);
+      const audioMimes = options.audioMimeTypes ?? [];
+      const isAudio =
+        Boolean(options.allowAudio) &&
+        (audioMimes as readonly string[]).includes(mime);
 
       if (isImage && !options.allowImages) {
         throw new BadRequestException('Images are not allowed for this upload.');
@@ -74,7 +81,7 @@ export class MediaService {
       if (isVideo && !options.allowVideo) {
         throw new BadRequestException('Video is not allowed for this upload.');
       }
-      if (!isImage && !isVideo) {
+      if (!isImage && !isVideo && !isAudio) {
         throw new BadRequestException(
           'Unsupported file type. Please upload an image or video.',
         );
@@ -85,15 +92,20 @@ export class MediaService {
       if (isVideo && file.size > videoMax) {
         throw new BadRequestException('File size exceeds the allowed limit.');
       }
+      if (isAudio && file.size > (options.audioMaxBytes ?? 0)) {
+        throw new BadRequestException('File size exceeds the allowed limit.');
+      }
 
-      const ext = extname(file.originalname) || (isImage ? '.jpg' : '.mp4');
+      const ext =
+        extname(file.originalname) ||
+        (isImage ? '.jpg' : isAudio ? '.webm' : '.mp4');
       const filename = `${randomUUID()}${ext}`;
       await writeFile(join(this.uploadRoot, filename), file.buffer);
       saved.push({
         url: `${this.publicBaseUrl}/uploads/${filename}`,
         mimeType: mime,
         size: file.size,
-        kind: isImage ? 'image' : 'video',
+        kind: isImage ? 'image' : isAudio ? 'audio' : 'video',
       });
     }
     return saved;

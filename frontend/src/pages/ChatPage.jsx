@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, MoreVertical, Pencil, Smile, Trash2 } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -7,16 +8,97 @@ import {
   clearChatMessages,
   loadChatFriendDirectory,
   loadConversations,
+  deleteChatMessage,
+  editChatMessage,
   loadMessages,
   openConversationWithFriend,
   sendChatMessage,
   setActiveConversation,
+  uploadChatAudio,
   uploadChatImage,
+  uploadChatVideo,
 } from '../features/chat/chatSlice';
 import { getAppSocket } from '../services/socket';
 import { formatTimestamp } from '../utils/time';
 
 const TYPING_HIDE_MS = 3000;
+const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+const CHAT_VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+const CHAT_VIDEO_MAX_SECONDS = 30;
+const CHAT_AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+const CHAT_AUDIO_MAX_SECONDS = 60;
+const AUDIO_TYPES = [
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/aac',
+  'audio/m4a',
+  'audio/x-m4a',
+];
+const AUDIO_EXT_MIME = {
+  mp3: 'audio/mpeg',
+  mpeg: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  mp4: 'audio/mp4',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  aac: 'audio/aac',
+  webm: 'audio/webm',
+};
+
+function shareableAudioFile(file) {
+  const ext = (file.name || '').split('.').pop()?.toLowerCase() || '';
+  let mime = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (!AUDIO_TYPES.includes(mime)) mime = AUDIO_EXT_MIME[ext] || '';
+  if (!AUDIO_TYPES.includes(mime)) return null;
+  if ((file.type || '').split(';')[0].trim().toLowerCase() === mime) return file;
+  return new File([file], file.name || `audio.${ext || 'mp3'}`, { type: mime });
+}
+
+function readLocalAudioDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const audio = document.createElement('audio');
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => {
+      const duration = audio.duration;
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('unread'));
+    };
+    audio.src = url;
+  });
+}
+
+function readLocalVideoDuration(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const duration = video.duration;
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('unread'));
+    };
+    video.src = url;
+  });
+}
+const EMOJIS = [
+  '😀', '😁', '😂', '🤣', '😊', '😍', '😘', '😎',
+  '😉', '🤔', '😅', '😢', '😭', '😡', '👍', '👏',
+  '🙏', '🔥', '❤️', '💙', '✨', '🎉', '💯', '🤝',
+];
 
 function PersonAvatar({ user, online }) {
   const name = user?.fullName || 'User';
@@ -63,10 +145,37 @@ function ChatPage() {
   const [draft, setDraft] = useState('');
   const [filter, setFilter] = useState('');
   const [sending, setSending] = useState(false);
+  const [pendingImage, setPendingImage] = useState(null);
+  const [pendingPreview, setPendingPreview] = useState('');
+  const [pendingVideo, setPendingVideo] = useState(null);
+  const [pendingVideoPreview, setPendingVideoPreview] = useState('');
+  const [pendingAudio, setPendingAudio] = useState(null);
+  const [pendingAudioPreview, setPendingAudioPreview] = useState('');
+  const [audioChecking, setAudioChecking] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [videoChecking, setVideoChecking] = useState(false);
+  const [attachmentError, setAttachmentError] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [menuMessageId, setMenuMessageId] = useState(null);
+  const [editingMessageId, setEditingMessageId] = useState(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [messageActionId, setMessageActionId] = useState(null);
   const typingTimer = useRef(null);
   const bottomRef = useRef(null);
   const lastAckRef = useRef(null);
   const aliveRef = useRef(true);
+  const sendingRef = useRef(false);
+  const draftRef = useRef(null);
+  const emojiRef = useRef(null);
+  const messageMenuRef = useRef(null);
+  const pendingUrlRef = useRef('');
+  const pendingVideoUrlRef = useRef('');
+  const pendingAudioUrlRef = useRef('');
+  const videoCheckRef = useRef(0);
+  const audioCheckRef = useRef(0);
+  const mediaRecorderRef = useRef(null);
+  const recordStreamRef = useRef(null);
+  const recordTimerRef = useRef(null);
 
   useEffect(() => {
     if (!accessToken) {
@@ -82,10 +191,37 @@ function ChatPage() {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      if (pendingUrlRef.current) URL.revokeObjectURL(pendingUrlRef.current);
+      if (pendingVideoUrlRef.current) URL.revokeObjectURL(pendingVideoUrlRef.current);
+      if (pendingAudioUrlRef.current) URL.revokeObjectURL(pendingAudioUrlRef.current);
+      if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+      recordStreamRef.current?.getTracks().forEach((track) => track.stop());
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      }
       dispatch(setActiveConversation(null));
       getAppSocket()?.emit('chat:active', { conversationId: null });
     };
   }, [dispatch]);
+
+  useEffect(() => {
+    if (!menuMessageId) return undefined;
+    const onPointer = (event) => {
+      if (!messageMenuRef.current?.contains(event.target)) setMenuMessageId(null);
+    };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [menuMessageId]);
+
+  useEffect(() => {
+    if (!emojiOpen) return undefined;
+    const onPointer = (event) => {
+      if (!emojiRef.current?.contains(event.target)) setEmojiOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [emojiOpen]);
 
   useEffect(() => {
     if (!friendParam || !accessToken) return;
@@ -136,7 +272,33 @@ function ChatPage() {
 
   const searching = filter.trim().length > 0;
 
+  const clearPendingImage = () => {
+    if (pendingUrlRef.current) URL.revokeObjectURL(pendingUrlRef.current);
+    pendingUrlRef.current = '';
+    setPendingImage(null);
+    setPendingPreview('');
+  };
+
+  const clearPendingVideo = () => {
+    if (pendingVideoUrlRef.current) URL.revokeObjectURL(pendingVideoUrlRef.current);
+    pendingVideoUrlRef.current = '';
+    setPendingVideo(null);
+    setPendingVideoPreview('');
+  };
+
+  const clearPendingAudio = () => {
+    if (pendingAudioUrlRef.current) URL.revokeObjectURL(pendingAudioUrlRef.current);
+    pendingAudioUrlRef.current = '';
+    setPendingAudio(null);
+    setPendingAudioPreview('');
+  };
+
   const selectConversation = (id) => {
+    if (id !== activeConversationId) {
+      clearPendingImage();
+      clearPendingVideo();
+      clearPendingAudio();
+    }
     dispatch(setActiveConversation(id));
     getAppSocket()?.emit('chat:active', { conversationId: id });
     dispatch(loadMessages({ conversationId: id }));
@@ -159,42 +321,269 @@ function ChatPage() {
     }, TYPING_HIDE_MS);
   };
 
+  const insertEmoji = (emoji) => {
+    const el = draftRef.current;
+    const start = el?.selectionStart ?? draft.length;
+    const end = el?.selectionEnd ?? draft.length;
+    const next = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+    if (next.length > 2000) return;
+    onDraftChange(next);
+    const cursor = start + emoji.length;
+    window.requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(cursor, cursor);
+    });
+  };
+
   const onSend = async (event) => {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || !activeConversationId) return;
+    if (sendingRef.current || videoChecking || audioChecking || recording || !activeConversationId) {
+      return;
+    }
+    if (!text && !pendingImage && !pendingVideo && !pendingAudio) return;
+    sendingRef.current = true;
     setSending(true);
     emitTyping(false);
+    let imageUrl;
+    let videoUrl;
+    let audioUrl;
+    if (pendingImage) {
+      const uploaded = await dispatch(uploadChatImage(pendingImage));
+      if (uploadChatImage.rejected.match(uploaded)) {
+        sendingRef.current = false;
+        setSending(false);
+        return;
+      }
+      imageUrl = uploaded.payload.imageUrl;
+    }
+    if (pendingVideo) {
+      const uploaded = await dispatch(uploadChatVideo(pendingVideo));
+      if (uploadChatVideo.rejected.match(uploaded)) {
+        sendingRef.current = false;
+        setSending(false);
+        return;
+      }
+      videoUrl = uploaded.payload.videoUrl;
+    }
+    if (pendingAudio) {
+      const uploaded = await dispatch(
+        uploadChatAudio({
+          file: pendingAudio.file,
+          durationSeconds: pendingAudio.durationSeconds,
+        }),
+      );
+      if (uploadChatAudio.rejected.match(uploaded)) {
+        sendingRef.current = false;
+        setSending(false);
+        return;
+      }
+      audioUrl = uploaded.payload.audioUrl;
+    }
     const result = await dispatch(
       sendChatMessage({
         conversationId: activeConversationId,
         content: text,
+        imageUrl,
+        videoUrl,
+        audioUrl,
       }),
     );
+    sendingRef.current = false;
     setSending(false);
     if (sendChatMessage.fulfilled.match(result)) {
       setDraft('');
+      clearPendingImage();
+      clearPendingVideo();
+      clearPendingAudio();
+      setAttachmentError('');
+      setEmojiOpen(false);
     }
   };
 
-  const onImage = async (event) => {
+  const onImage = (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || !activeConversationId || sending) return;
-    setSending(true);
-    const uploaded = await dispatch(uploadChatImage(file));
-    if (uploadChatImage.rejected.match(uploaded)) {
-      setSending(false);
+    if (!file || sendingRef.current) return;
+    const allowed = file.type === 'image/jpeg' || file.type === 'image/png';
+    if (!allowed || file.size > CHAT_IMAGE_MAX_BYTES) return;
+    clearPendingVideo();
+    clearPendingAudio();
+    setAttachmentError('');
+    if (pendingUrlRef.current) URL.revokeObjectURL(pendingUrlRef.current);
+    const url = URL.createObjectURL(file);
+    pendingUrlRef.current = url;
+    setPendingImage(file);
+    setPendingPreview(url);
+  };
+
+  const onVideo = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || sendingRef.current) return;
+    const checkId = videoCheckRef.current + 1;
+    videoCheckRef.current = checkId;
+    if (file.type !== 'video/mp4') {
+      setAttachmentError('Use an MP4 video up to 30 seconds and 10MB.');
       return;
     }
-    await dispatch(
-      sendChatMessage({
-        conversationId: activeConversationId,
-        content: '',
-        imageUrl: uploaded.payload.imageUrl,
-      }),
+    if (file.size > CHAT_VIDEO_MAX_BYTES) {
+      setAttachmentError('Video exceeds 10MB limit.');
+      return;
+    }
+    setVideoChecking(true);
+    setAttachmentError('');
+    try {
+      const duration = await readLocalVideoDuration(file);
+      if (checkId !== videoCheckRef.current) return;
+      if (!Number.isFinite(duration) || duration <= 0) {
+        setAttachmentError(
+          'Could not read the video duration. Use an MP4 up to 30 seconds.',
+        );
+        return;
+      }
+      if (duration > CHAT_VIDEO_MAX_SECONDS) {
+        setAttachmentError('Video cannot exceed 30 seconds.');
+        return;
+      }
+      clearPendingImage();
+      clearPendingAudio();
+      if (pendingVideoUrlRef.current) URL.revokeObjectURL(pendingVideoUrlRef.current);
+      const url = URL.createObjectURL(file);
+      pendingVideoUrlRef.current = url;
+      setPendingVideo(file);
+      setPendingVideoPreview(url);
+      setAttachmentError('');
+    } catch {
+      if (checkId !== videoCheckRef.current) return;
+      setAttachmentError(
+        'Could not read the video duration. Use an MP4 up to 30 seconds.',
+      );
+    } finally {
+      if (checkId === videoCheckRef.current) setVideoChecking(false);
+    }
+  };
+
+  const attachAudio = async (file) => {
+    const shareable = shareableAudioFile(file);
+    if (!shareable) {
+      setAttachmentError('Use an MP3, M4A, WAV, OGG, AAC, or WEBM file up to 60 seconds and 10MB.');
+      return;
+    }
+    file = shareable;
+    if (file.size > CHAT_AUDIO_MAX_BYTES) {
+      setAttachmentError('Audio exceeds 10MB limit.');
+      return;
+    }
+    const checkId = audioCheckRef.current + 1;
+    audioCheckRef.current = checkId;
+    setAudioChecking(true);
+    setAttachmentError('');
+    try {
+      const duration = await readLocalAudioDuration(file);
+      if (checkId !== audioCheckRef.current || !aliveRef.current) return;
+      if (!Number.isFinite(duration) || duration <= 0) {
+        setAttachmentError('Could not read the audio duration. Use audio up to 60 seconds.');
+        return;
+      }
+      if (duration > CHAT_AUDIO_MAX_SECONDS) {
+        setAttachmentError('Audio cannot exceed 60 seconds.');
+        return;
+      }
+      clearPendingImage();
+      clearPendingVideo();
+      if (pendingAudioUrlRef.current) URL.revokeObjectURL(pendingAudioUrlRef.current);
+      const url = URL.createObjectURL(file);
+      pendingAudioUrlRef.current = url;
+      setPendingAudio({ file, durationSeconds: duration });
+      setPendingAudioPreview(url);
+      setAttachmentError('');
+    } catch {
+      if (checkId !== audioCheckRef.current) return;
+      setAttachmentError('Could not read the audio duration. Use audio up to 60 seconds.');
+    } finally {
+      if (checkId === audioCheckRef.current) setAudioChecking(false);
+    }
+  };
+
+  const stopRecording = () => {
+    if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
+    recordTimerRef.current = null;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    setRecording(false);
+  };
+
+  const startRecording = async () => {
+    if (sendingRef.current || recording || audioChecking) return;
+    setAttachmentError('');
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAttachmentError('Audio recording is not supported in this browser.');
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setAttachmentError('Microphone access is needed to record audio.');
+      return;
+    }
+    const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((type) =>
+      MediaRecorder.isTypeSupported(type),
     );
-    setSending(false);
+    if (!mimeType) {
+      stream.getTracks().forEach((track) => track.stop());
+      setAttachmentError('Audio recording is not supported in this browser.');
+      return;
+    }
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) chunks.push(event.data);
+    };
+    recorder.onstop = () => {
+      stream.getTracks().forEach((track) => track.stop());
+      recordStreamRef.current = null;
+      const baseType = mimeType.split(';')[0];
+      const extension = baseType.includes('mp4') ? 'm4a' : 'webm';
+      const file = new File(chunks, `voice.${extension}`, { type: baseType });
+      if (aliveRef.current) attachAudio(file);
+    };
+    mediaRecorderRef.current = recorder;
+    recordStreamRef.current = stream;
+    setRecording(true);
+    recorder.start();
+    recordTimerRef.current = window.setTimeout(() => stopRecording(), CHAT_AUDIO_MAX_SECONDS * 1000);
+  };
+
+  const onSaveEdit = async (event) => {
+    event.preventDefault();
+    if (!editingMessageId || messageActionId) return;
+    const current = messages.find((item) => item.id === editingMessageId);
+    const hasMedia = Boolean(current?.imageUrl || current?.videoUrl || current?.audioUrl);
+    const text = editDraft.trim();
+    if (!hasMedia && !text) return;
+    setMessageActionId(editingMessageId);
+    const result = await dispatch(
+      editChatMessage({ messageId: editingMessageId, content: text }),
+    );
+    setMessageActionId(null);
+    if (editChatMessage.fulfilled.match(result)) {
+      setEditingMessageId(null);
+      setEditDraft('');
+    }
+  };
+
+  const onDeleteMessage = async (messageId) => {
+    if (messageActionId) return;
+    setMenuMessageId(null);
+    setMessageActionId(messageId);
+    await dispatch(deleteChatMessage({ messageId }));
+    setMessageActionId(null);
+    if (editingMessageId === messageId) {
+      setEditingMessageId(null);
+      setEditDraft('');
+    }
   };
 
   const openFriend = async (friendId) => {
@@ -202,6 +591,11 @@ function ChatPage() {
     if (!aliveRef.current || !openConversationWithFriend.fulfilled.match(result)) return;
     const id = result.payload.conversation?.id;
     if (!id) return;
+    if (id !== activeConversationId) {
+      clearPendingImage();
+      clearPendingVideo();
+      clearPendingAudio();
+    }
     setFilter('');
     dispatch(setActiveConversation(id));
     getAppSocket()?.emit('chat:active', { conversationId: id });
@@ -285,8 +679,16 @@ function ChatPage() {
                             : 'text-slate-500'
                         }`}
                       >
-                        {c.lastMessage?.content ||
-                          (c.lastMessage?.imageUrl ? 'Image' : 'No messages')}
+                        {c.lastMessage?.deleted
+                          ? 'This message was deleted'
+                          : c.lastMessage?.content ||
+                            (c.lastMessage?.imageUrl
+                              ? 'Image'
+                              : c.lastMessage?.videoUrl
+                                ? 'Video'
+                                : c.lastMessage?.audioUrl
+                                  ? 'Audio'
+                                  : 'No messages')}
                       </span>
                     </span>
                     {c.unreadCount > 0 ? (
@@ -329,26 +731,140 @@ function ChatPage() {
                 ) : null}
                 {messages.map((m) => {
                   const mine = m.senderId === user?.id;
+                  const hasText = Boolean((m.content || '').trim());
+                  const canChange =
+                    mine &&
+                    !m.deleted &&
+                    m.id &&
+                    !m.pending &&
+                    !String(m.id).startsWith('local-');
                   return (
                     <div
                       key={m.id}
                       className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
                     >
                       <div
-                        className={`max-w-[75%] rounded-2xl px-3 py-2 text-sm ${
+                        className={`relative max-w-[75%] rounded-2xl px-3 py-2 text-sm ${
+                          canChange ? 'pr-8' : ''
+                        } ${
                           mine
                             ? 'bg-sky-600 text-white'
                             : 'bg-slate-100 text-slate-800'
                         }`}
                       >
-                        {m.imageUrl ? (
+                        {canChange ? (
+                          <div
+                            className="absolute right-1 top-1"
+                            ref={menuMessageId === m.id ? messageMenuRef : null}
+                          >
+                            <button
+                              type="button"
+                              aria-label="Message actions"
+                              aria-expanded={menuMessageId === m.id}
+                              className="rounded p-0.5 text-white/80 hover:bg-white/10"
+                              onClick={() =>
+                                setMenuMessageId((current) =>
+                                  current === m.id ? null : m.id,
+                                )
+                              }
+                            >
+                              <MoreVertical className="h-4 w-4" />
+                            </button>
+                            {menuMessageId === m.id ? (
+                              <div
+                                role="menu"
+                                className="absolute right-0 top-6 z-20 w-32 overflow-hidden rounded-xl bg-white py-1 text-slate-800 shadow-lg ring-1 ring-slate-200"
+                              >
+                                {hasText ? (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-100"
+                                    onClick={() => {
+                                      setMenuMessageId(null);
+                                      setEditingMessageId(m.id);
+                                      setEditDraft(m.content || '');
+                                    }}
+                                  >
+                                    <Pencil className="h-4 w-4" />
+                                    Edit
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-rose-600 hover:bg-slate-100"
+                                  disabled={messageActionId === m.id}
+                                  onClick={() => onDeleteMessage(m.id)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  Delete
+                                </button>
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {m.deleted ? (
+                          <p className="italic">This message was deleted</p>
+                        ) : null}
+                        {!m.deleted && m.imageUrl ? (
                           <img
                             src={m.imageUrl}
                             alt=""
                             className="mb-1 max-h-48 rounded-lg"
                           />
                         ) : null}
-                        {m.content ? <p>{m.content}</p> : null}
+                        {!m.deleted && m.videoUrl ? (
+                          <video
+                            src={m.videoUrl}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="mb-1 max-h-48 rounded-lg"
+                          />
+                        ) : null}
+                        {!m.deleted && m.audioUrl ? (
+                          <audio
+                            src={m.audioUrl}
+                            controls
+                            preload="metadata"
+                            className="mb-1 max-w-full"
+                          />
+                        ) : null}
+                        {editingMessageId === m.id ? (
+                          <form onSubmit={onSaveEdit} className="space-y-1">
+                            <input
+                              className="w-full rounded-lg border border-slate-300 px-2 py-1 text-sm text-slate-900"
+                              maxLength={2000}
+                              value={editDraft}
+                              onChange={(event) => setEditDraft(event.target.value)}
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                type="submit"
+                                disabled={
+                                  messageActionId === m.id ||
+                                  (!(m.imageUrl || m.videoUrl || m.audioUrl) && !editDraft.trim())
+                                }
+                                className="rounded bg-slate-900 px-2 py-1 text-xs text-white disabled:opacity-40"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                className="rounded px-2 py-1 text-xs text-white/80"
+                                onClick={() => {
+                                  setEditingMessageId(null);
+                                  setEditDraft('');
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </form>
+                        ) : !m.deleted && m.content ? (
+                          <p>{m.content}</p>
+                        ) : null}
                         <p
                           className={`mt-1 text-[10px] ${
                             mine ? 'text-white/70' : 'text-slate-500'
@@ -364,34 +880,171 @@ function ChatPage() {
                 <div ref={bottomRef} />
               </div>
 
-              <form
-                className="flex shrink-0 items-center gap-2 border-t border-slate-100 p-3"
-                onSubmit={onSend}
-              >
-                <label className="cursor-pointer rounded-lg border px-3 py-2 text-xs">
-                  Image
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png"
-                    className="hidden"
-                    onChange={onImage}
-                  />
-                </label>
-                <input
-                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  maxLength={2000}
-                  value={draft}
-                  onChange={(e) => onDraftChange(e.target.value)}
-                  placeholder="Write a message…"
-                />
-                <button
-                  type="submit"
-                  disabled={!draft.trim() || sending}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+              <div className="shrink-0 border-t border-slate-100">
+                {attachmentError ? (
+                  <p className="px-3 pt-3 text-xs text-rose-600">{attachmentError}</p>
+                ) : null}
+                {pendingPreview ? (
+                  <div className="px-3 pt-3">
+                    <div className="relative inline-block">
+                      <img
+                        src={pendingPreview}
+                        alt=""
+                        className="h-20 w-20 rounded-lg object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={clearPendingImage}
+                        disabled={sending}
+                        className="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-xs text-white"
+                        aria-label="Remove image"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {pendingVideoPreview ? (
+                  <div className="px-3 pt-3">
+                    <div className="relative inline-block">
+                      <video
+                        src={pendingVideoPreview}
+                        className="h-20 w-28 rounded-lg bg-black object-cover"
+                        muted
+                        playsInline
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearPendingVideo();
+                          setAttachmentError('');
+                        }}
+                        disabled={sending}
+                        className="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-xs text-white"
+                        aria-label="Remove video"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {pendingAudioPreview ? (
+                  <div className="px-3 pt-3">
+                    <div className="flex items-center gap-2">
+                      <audio src={pendingAudioPreview} controls preload="metadata" className="max-w-full" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearPendingAudio();
+                          setAttachmentError('');
+                        }}
+                        disabled={sending}
+                        className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-xs text-white"
+                        aria-label="Remove audio"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                {recording ? (
+                  <p className="px-3 pt-3 text-xs text-rose-600">Recording… tap the microphone to stop.</p>
+                ) : null}
+                <form
+                  className="flex items-center gap-2 p-3"
+                  onSubmit={onSend}
                 >
-                  Send
-                </button>
-              </form>
+                  <label
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      sending || videoChecking || audioChecking || recording
+                        ? 'pointer-events-none opacity-40'
+                        : 'cursor-pointer'
+                    }`}
+                  >
+                    Image
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png"
+                      className="hidden"
+                      disabled={sending || videoChecking || audioChecking || recording}
+                      onChange={onImage}
+                    />
+                  </label>
+                  <label
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      sending || videoChecking || audioChecking || recording
+                        ? 'pointer-events-none opacity-40'
+                        : 'cursor-pointer'
+                    }`}
+                  >
+                    Video
+                    <input
+                      type="file"
+                      accept="video/mp4"
+                      className="hidden"
+                      disabled={sending || videoChecking || audioChecking || recording}
+                      onChange={onVideo}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={sending || videoChecking || audioChecking}
+                    onClick={() => (recording ? stopRecording() : startRecording())}
+                    className={`rounded-lg border px-2 py-2 disabled:opacity-40 ${
+                      recording ? 'text-rose-600' : 'text-slate-600'
+                    }`}
+                    aria-label={recording ? 'Stop recording' : 'Record audio'}
+                  >
+                    <Mic className="h-4 w-4" />
+                  </button>
+                  <div className="relative" ref={emojiRef}>
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => setEmojiOpen((open) => !open)}
+                      className="rounded-lg border px-2 py-2 text-slate-600 disabled:opacity-40"
+                      aria-label="Insert emoji"
+                    >
+                      <Smile className="h-4 w-4" />
+                    </button>
+                    {emojiOpen ? (
+                      <div className="absolute bottom-11 left-0 z-10 grid w-56 grid-cols-8 gap-1 rounded-xl bg-white p-2 shadow-lg ring-1 ring-slate-200">
+                        {EMOJIS.map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            className="rounded p-1 text-base hover:bg-slate-100"
+                            onClick={() => insertEmoji(emoji)}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  <input
+                    ref={draftRef}
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    maxLength={2000}
+                    value={draft}
+                    onChange={(e) => onDraftChange(e.target.value)}
+                    placeholder="Write a message…"
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      sending ||
+                      videoChecking ||
+                      audioChecking ||
+                      recording ||
+                      (!draft.trim() && !pendingImage && !pendingVideo && !pendingAudio)
+                    }
+                    className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+                  >
+                    Send
+                  </button>
+                </form>
+              </div>
             </>
           )}
         </section>

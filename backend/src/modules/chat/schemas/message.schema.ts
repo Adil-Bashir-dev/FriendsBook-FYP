@@ -24,6 +24,12 @@ export class Message {
   @Prop({ required: false })
   imageUrl?: string;
 
+  @Prop({ required: false })
+  videoUrl?: string;
+
+  @Prop({ required: false })
+  audioUrl?: string;
+
   @Prop({
     required: true,
     enum: MessageStatus,
@@ -35,6 +41,12 @@ export class Message {
   /** Optional client id for reconnect dedupe */
   @Prop({ required: false })
   clientMessageId?: string;
+
+  @Prop({ required: false })
+  editedAt?: Date;
+
+  @Prop({ required: false })
+  deletedAt?: Date;
 
   createdAt?: Date;
   updatedAt?: Date;

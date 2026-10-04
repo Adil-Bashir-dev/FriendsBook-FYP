@@ -70,6 +70,12 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('chat:message', (payload) => {
     handlersRef.onChatMessage?.(payload);
   });
+  socket.on('chat:message-updated', (payload) => {
+    handlersRef.onChatMessageUpdated?.(payload);
+  });
+  socket.on('chat:message-deleted', (payload) => {
+    handlersRef.onChatMessageDeleted?.(payload);
+  });
   socket.on('chat:status', (payload) => {
     handlersRef.onChatStatus?.(payload);
   });

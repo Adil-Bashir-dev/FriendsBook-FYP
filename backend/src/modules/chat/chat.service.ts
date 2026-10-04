@@ -11,7 +11,14 @@ import {
   CHAT_IMAGE_MAX_BYTES,
   CHAT_IMAGE_MIME_TYPES,
   CHAT_TEXT_MAX_LENGTH,
+  CHAT_AUDIO_MAX_BYTES,
+  CHAT_AUDIO_MAX_DURATION_SECONDS,
+  CHAT_AUDIO_MIME_TYPES,
+  CHAT_VIDEO_MAX_BYTES,
+  CHAT_VIDEO_MAX_DURATION_SECONDS,
+  CHAT_VIDEO_MIME_TYPES,
 } from '../../common/constants/content.constants';
+import { readMp4DurationSeconds } from '../stories/mp4-duration';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -128,8 +135,13 @@ export class ChatService implements OnModuleInit {
       .sort({ updatedAt: -1 })
       .exec();
 
+    const friendIds = new Set(await this.friendsService.getFriendIds(userId));
+    const visible = conversations.filter((conversation) => {
+      const otherId = this.otherParticipantIdOf(conversation, userId);
+      return !!otherId && friendIds.has(otherId);
+    });
     const items = await Promise.all(
-      conversations.map((c) => this.toConversationDto(c, userId)),
+      visible.map((c) => this.toConversationDto(c, userId)),
     );
     return { conversations: items };
   }
@@ -180,6 +192,7 @@ export class ChatService implements OnModuleInit {
       userId,
       conversationId,
     );
+    await this.assertAcceptedFriends(userId, conversation);
     const limit = Math.min(Math.max(opts.limit ?? 30, 1), 50);
     const filter: Record<string, unknown> = {
       conversationId: conversation._id,
@@ -233,6 +246,103 @@ export class ChatService implements OnModuleInit {
     return { imageUrl: stored.url, uploaderId: userId };
   }
 
+  async uploadChatVideo(userId: string, file?: Express.Multer.File) {
+    if (!file) {
+      throw new BadRequestException('A video file is required.');
+    }
+    const mime = file.mimetype || '';
+    if (!(CHAT_VIDEO_MIME_TYPES as readonly string[]).includes(mime)) {
+      throw new BadRequestException(
+        'Use an MP4 video up to 30 seconds and 10MB.',
+      );
+    }
+    if (file.size > CHAT_VIDEO_MAX_BYTES) {
+      throw new BadRequestException('Video exceeds 10MB limit.');
+    }
+    const duration = readMp4DurationSeconds(file.buffer);
+    if (duration === null || !Number.isFinite(duration) || duration <= 0) {
+      throw new BadRequestException(
+        'Could not read the video duration. Use an MP4 up to 30 seconds.',
+      );
+    }
+    if (duration > CHAT_VIDEO_MAX_DURATION_SECONDS) {
+      throw new BadRequestException(
+        `Video cannot exceed ${CHAT_VIDEO_MAX_DURATION_SECONDS} seconds.`,
+      );
+    }
+    const [stored] = await this.mediaService.saveUploads([file], {
+      allowImages: false,
+      allowVideo: true,
+      videoMimeTypes: CHAT_VIDEO_MIME_TYPES,
+      videoMaxBytes: CHAT_VIDEO_MAX_BYTES,
+    });
+    return { videoUrl: stored.url, uploaderId: userId };
+  }
+
+  async uploadChatAudio(
+    userId: string,
+    file?: Express.Multer.File,
+    durationSeconds?: number,
+  ) {
+    if (!file) {
+      throw new BadRequestException('An audio file is required.');
+    }
+    const mime = this.shareableAudioMime(file);
+    if (!mime) {
+      throw new BadRequestException(
+        'Use an MP3, M4A, WAV, OGG, AAC, or WEBM file up to 60 seconds and 10MB.',
+      );
+    }
+    file.mimetype = mime;
+    if (file.size > CHAT_AUDIO_MAX_BYTES) {
+      throw new BadRequestException('Audio exceeds 10MB limit.');
+    }
+    if (
+      durationSeconds === undefined ||
+      !Number.isFinite(durationSeconds) ||
+      durationSeconds <= 0
+    ) {
+      throw new BadRequestException(
+        'Could not read the audio duration. Use audio up to 60 seconds.',
+      );
+    }
+    if (durationSeconds > CHAT_AUDIO_MAX_DURATION_SECONDS) {
+      throw new BadRequestException(
+        `Audio cannot exceed ${CHAT_AUDIO_MAX_DURATION_SECONDS} seconds.`,
+      );
+    }
+    const [stored] = await this.mediaService.saveUploads([file], {
+      allowImages: false,
+      allowVideo: false,
+      allowAudio: true,
+      audioMimeTypes: CHAT_AUDIO_MIME_TYPES,
+      audioMaxBytes: CHAT_AUDIO_MAX_BYTES,
+    });
+    return { audioUrl: stored.url, uploaderId: userId };
+  }
+
+  /** Computer files often arrive with an empty or generic MIME type. */
+  private shareableAudioMime(file: Express.Multer.File): string | null {
+    const raw = (file.mimetype || '').split(';')[0].trim().toLowerCase();
+    if ((CHAT_AUDIO_MIME_TYPES as readonly string[]).includes(raw)) return raw;
+    const ext = (file.originalname || '').split('.').pop()?.toLowerCase() || '';
+    const fromExt: Record<string, string> = {
+      mp3: 'audio/mpeg',
+      mpeg: 'audio/mpeg',
+      m4a: 'audio/mp4',
+      mp4: 'audio/mp4',
+      wav: 'audio/wav',
+      ogg: 'audio/ogg',
+      aac: 'audio/aac',
+      webm: 'audio/webm',
+    };
+    const mapped = fromExt[ext];
+    if (mapped && (CHAT_AUDIO_MIME_TYPES as readonly string[]).includes(mapped)) {
+      return mapped;
+    }
+    return null;
+  }
+
   /**
    * Socket primary send path (D10=A).
    */
@@ -242,12 +352,16 @@ export class ChatService implements OnModuleInit {
     conversationId?: string;
     content?: string;
     imageUrl?: string;
+    videoUrl?: string;
+    audioUrl?: string;
     clientMessageId?: string;
   }) {
     const text = (input.content || '').trim();
     const imageUrl = (input.imageUrl || '').trim() || undefined;
+    const videoUrl = (input.videoUrl || '').trim() || undefined;
+    const audioUrl = (input.audioUrl || '').trim() || undefined;
 
-    if (!text && !imageUrl) {
+    if (!text && !imageUrl && !videoUrl && !audioUrl) {
       throw new BadRequestException('Message cannot be empty.');
     }
     if (text.length > CHAT_TEXT_MAX_LENGTH) {
@@ -266,6 +380,7 @@ export class ChatService implements OnModuleInit {
         input.senderId,
         input.conversationId,
       );
+      await this.assertAcceptedFriends(input.senderId, conversation);
       recipientId = conversation.participants
         .map((p) => p.toString())
         .find((id) => id !== input.senderId)!;
@@ -327,6 +442,8 @@ export class ChatService implements OnModuleInit {
       senderId: new Types.ObjectId(input.senderId),
       content: text,
       imageUrl,
+      videoUrl,
+      audioUrl,
       status,
       clientMessageId: input.clientMessageId,
     });
@@ -376,6 +493,7 @@ export class ChatService implements OnModuleInit {
     upToMessageId?: string,
   ) {
     const conversation = await this.requireParticipant(userId, conversationId);
+    await this.assertAcceptedFriends(userId, conversation);
     const otherId = conversation.participants
       .map((p) => p.toString())
       .find((id) => id !== userId)!;
@@ -384,6 +502,7 @@ export class ChatService implements OnModuleInit {
       conversationId: conversation._id,
       senderId: new Types.ObjectId(otherId),
       status: { $ne: MessageStatus.SEEN },
+      deletedAt: null,
     };
     if (upToMessageId && Types.ObjectId.isValid(upToMessageId)) {
       const upTo = await this.messageModel.findById(upToMessageId).exec();
@@ -426,14 +545,19 @@ export class ChatService implements OnModuleInit {
       throw new BadRequestException('Invalid since timestamp.');
     }
     const uid = new Types.ObjectId(userId);
-    const conversations = await this.conversationModel
+    const stored = await this.conversationModel
       .find({ participants: uid })
       .exec();
+    const friendIds = new Set(await this.friendsService.getFriendIds(userId));
+    const conversations = stored.filter((conversation) => {
+      const otherId = this.otherParticipantIdOf(conversation, userId);
+      return !!otherId && friendIds.has(otherId);
+    });
     const conversationIds = conversations.map((c) => c._id);
     const messages = await this.messageModel
       .find({
         conversationId: { $in: conversationIds },
-        createdAt: { $gt: since },
+        $or: [{ createdAt: { $gt: since } }, { updatedAt: { $gt: since } }],
       })
       .sort({ createdAt: 1 })
       .limit(200)
@@ -449,9 +573,30 @@ export class ChatService implements OnModuleInit {
 
   async getOtherParticipantId(userId: string, conversationId: string) {
     const conversation = await this.requireParticipant(userId, conversationId);
+    await this.assertAcceptedFriends(userId, conversation);
+    return this.otherParticipantIdOf(conversation, userId)!;
+  }
+
+  private otherParticipantIdOf(
+    conversation: ConversationDocument,
+    userId: string,
+  ): string | undefined {
     return conversation.participants
-      .map((p) => p.toString())
-      .find((id) => id !== userId)!;
+      .map((participant) => participant.toString())
+      .find((id) => id !== userId);
+  }
+
+  /** Accepted friend request only. Following does not grant chat. */
+  private async assertAcceptedFriends(
+    userId: string,
+    conversation: ConversationDocument,
+  ) {
+    const otherId = this.otherParticipantIdOf(conversation, userId);
+    if (!otherId || !(await this.friendsService.areFriends(userId, otherId))) {
+      throw new ForbiddenException(
+        'You can only chat with connected friends.',
+      );
+    }
   }
 
   async emitPresenceToFriends(userId: string, status: 'online' | 'offline') {
@@ -616,17 +761,130 @@ export class ChatService implements OnModuleInit {
     };
   }
 
+  async editMessage(userId: string, messageId: string, content?: string) {
+    const { message, conversation } = await this.requireOwnedMessage(
+      userId,
+      messageId,
+    );
+    const hasMedia = Boolean(
+      message.imageUrl || message.videoUrl || message.audioUrl,
+    );
+    const hadText = Boolean((message.content || '').trim());
+    if (!hadText) {
+      throw new BadRequestException('This message cannot be edited.');
+    }
+    const text = (content || '').trim();
+    if (!hasMedia && !text) {
+      throw new BadRequestException('Message cannot be empty.');
+    }
+    if (text.length > CHAT_TEXT_MAX_LENGTH) {
+      throw new BadRequestException(
+        `Message cannot exceed ${CHAT_TEXT_MAX_LENGTH} characters.`,
+      );
+    }
+    if (text) {
+      await this.assertChatContentAllowed(text);
+    }
+    message.content = text;
+    message.editedAt = new Date();
+    await message.save();
+
+    const messageDto = this.toMessageDto(message);
+    const otherId = this.otherParticipantIdOf(conversation, userId);
+    this.notificationsGateway.emitToUsers(
+      [userId, otherId].filter((id): id is string => Boolean(id)),
+      'chat:message-updated',
+      {
+        message: messageDto,
+        conversationId: conversation._id.toString(),
+      },
+    );
+    return { message: messageDto };
+  }
+
+  async deleteMessage(userId: string, messageId: string) {
+    const { message, conversation } = await this.requireOwnedMessage(
+      userId,
+      messageId,
+    );
+    message.deletedAt = new Date();
+    await message.save();
+
+    const otherId = this.otherParticipantIdOf(conversation, userId);
+    if (otherId && message.status !== MessageStatus.SEEN) {
+      const state = conversation.participantStates.find(
+        (item) => item.userId.toString() === otherId,
+      );
+      if (state) {
+        state.unreadCount = Math.max(0, (state.unreadCount || 0) - 1);
+      }
+    }
+    await conversation.save();
+
+    const messageDto = this.toMessageDto(message);
+    const isLast = conversation.lastMessageId?.toString() === message._id.toString();
+    const storedLast =
+      !isLast && conversation.lastMessageId
+        ? await this.messageModel.findById(conversation.lastMessageId).exec()
+        : null;
+    const lastMessage = isLast
+      ? messageDto
+      : storedLast
+        ? this.toMessageDto(storedLast)
+        : null;
+    const unreadByUser: Record<string, number> = {};
+    for (const state of conversation.participantStates) {
+      unreadByUser[state.userId.toString()] = Math.max(0, state.unreadCount || 0);
+    }
+    const payload = {
+      conversationId: conversation._id.toString(),
+      messageId: message._id.toString(),
+      message: messageDto,
+      lastMessage,
+      unreadByUser,
+    };
+    this.notificationsGateway.emitToUsers(
+      [userId, otherId].filter((id): id is string => Boolean(id)),
+      'chat:message-deleted',
+      payload,
+    );
+    return payload;
+  }
+
+  private async requireOwnedMessage(userId: string, messageId: string) {
+    if (!Types.ObjectId.isValid(messageId)) {
+      throw new BadRequestException('Invalid message id.');
+    }
+    const message = await this.messageModel.findById(messageId).exec();
+    if (!message || message.deletedAt) {
+      throw new NotFoundException('Message not found.');
+    }
+    const conversation = await this.requireParticipant(
+      userId,
+      message.conversationId.toString(),
+    );
+    await this.assertAcceptedFriends(userId, conversation);
+    if (message.senderId.toString() !== userId) {
+      throw new ForbiddenException('You can only change your own messages.');
+    }
+    return { message, conversation };
+  }
+
   private toMessageDto(message: MessageDocument) {
+    const deleted = Boolean(message.deletedAt);
     return {
       id: message._id.toString(),
       conversationId: message.conversationId.toString(),
       senderId: message.senderId.toString(),
-      content: message.content,
-      imageUrl: message.imageUrl ?? null,
+      content: deleted ? '' : message.content,
+      imageUrl: deleted ? null : (message.imageUrl ?? null),
+      videoUrl: deleted ? null : (message.videoUrl ?? null),
+      audioUrl: deleted ? null : (message.audioUrl ?? null),
       status: message.status,
       clientMessageId: message.clientMessageId ?? null,
       createdAt: message.createdAt,
       updatedAt: message.updatedAt,
+      deleted,
     };
   }
 }

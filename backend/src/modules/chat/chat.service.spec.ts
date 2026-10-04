@@ -43,6 +43,7 @@ describe('ChatService', () => {
     findByIds: jest.Mock;
     toPublicUser: jest.Mock;
   };
+  let mediaService: { saveUploads: jest.Mock };
 
   beforeEach(async () => {
     conversationModel = {
@@ -66,6 +67,16 @@ describe('ChatService', () => {
       isUserOnline: jest.fn().mockReturnValue(true),
       emitToUsers: jest.fn(),
     };
+    mediaService = {
+      saveUploads: jest.fn().mockResolvedValue([
+        {
+          url: 'http://localhost:3000/uploads/clip.mp4',
+          mimeType: 'video/mp4',
+          size: 100,
+          kind: 'video',
+        },
+      ]),
+    };
     usersService = {
       findById: jest.fn().mockResolvedValue({
         _id: new Types.ObjectId(userA),
@@ -85,7 +96,7 @@ describe('ChatService', () => {
         { provide: getModelToken(Message.name), useValue: messageModel },
         { provide: FriendsService, useValue: friendsService },
         { provide: UsersService, useValue: usersService },
-        { provide: MediaService, useValue: { saveUploads: jest.fn() } },
+        { provide: MediaService, useValue: mediaService },
         {
           provide: ModerationService,
           useValue: {
@@ -241,6 +252,118 @@ describe('ChatService', () => {
 
     const narrower = await service.searchFriends(userA, 'sard');
     expect(narrower.users.map((user) => user.fullName)).toEqual(['Sarda']);
+  });
+
+  it('rejects an existing conversation when the users are not friends', async () => {
+    const convoId = new Types.ObjectId();
+    const sorted = [userA, userB].map((id) => new Types.ObjectId(id));
+    conversationModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: convoId,
+        participants: sorted,
+        participantStates: [],
+      }),
+    });
+    friendsService.areFriends.mockResolvedValue(false);
+
+    await expect(
+      service.sendMessage({
+        senderId: userA,
+        conversationId: convoId.toString(),
+        content: 'hi',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(messageModel.create).not.toHaveBeenCalled();
+  });
+
+  function mp4WithDuration(seconds: number) {
+    const timescale = 1000;
+    const duration = Math.round(seconds * timescale);
+    const mvhd = Buffer.alloc(8 + 20);
+    mvhd.writeUInt32BE(mvhd.length, 0);
+    mvhd.write('mvhd', 4, 'latin1');
+    mvhd.writeUInt32BE(timescale, 8 + 12);
+    mvhd.writeUInt32BE(duration, 8 + 16);
+    const moov = Buffer.alloc(8 + mvhd.length);
+    moov.writeUInt32BE(moov.length, 0);
+    moov.write('moov', 4, 'latin1');
+    mvhd.copy(moov, 8);
+    return moov;
+  }
+
+  it('rejects a chat video longer than 30 seconds before saving', async () => {
+    await expect(
+      service.uploadChatVideo(userA, {
+        mimetype: 'video/mp4',
+        originalname: 'long.mp4',
+        size: 1000,
+        buffer: mp4WithDuration(31),
+      } as Express.Multer.File),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mediaService.saveUploads).not.toHaveBeenCalled();
+  });
+
+  it('accepts an MP4 chat video of 30 seconds', async () => {
+    const result = await service.uploadChatVideo(userA, {
+      mimetype: 'video/mp4',
+      originalname: 'clip.mp4',
+      size: 1000,
+      buffer: mp4WithDuration(30),
+    } as Express.Multer.File);
+    expect(result.videoUrl).toContain('.mp4');
+    expect(mediaService.saveUploads).toHaveBeenCalled();
+  });
+
+  it('rejects editing someone else\'s message', async () => {
+    const messageId = new Types.ObjectId();
+    const convoId = new Types.ObjectId();
+    messageModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: messageId,
+        conversationId: convoId,
+        senderId: new Types.ObjectId(userB),
+        content: 'hi',
+      }),
+    });
+    conversationModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: convoId,
+        participants: [new Types.ObjectId(userA), new Types.ObjectId(userB)],
+        participantStates: [],
+      }),
+    });
+
+    await expect(
+      service.editMessage(userA, messageId.toString(), 'changed'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('rejects editing an image that has no caption', async () => {
+    const messageId = new Types.ObjectId();
+    const convoId = new Types.ObjectId();
+    const save = jest.fn();
+    messageModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: messageId,
+        conversationId: convoId,
+        senderId: new Types.ObjectId(userA),
+        content: '',
+        imageUrl: 'http://localhost/a.jpg',
+        save,
+      }),
+    });
+    conversationModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: convoId,
+        participants: [new Types.ObjectId(userA), new Types.ObjectId(userB)],
+        participantStates: [],
+      }),
+    });
+
+    await expect(
+      service.editMessage(userA, messageId.toString(), 'caption'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('rejects getOrCreate for non-friends', async () => {

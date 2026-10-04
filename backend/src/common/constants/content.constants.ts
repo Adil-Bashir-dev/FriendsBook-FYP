@@ -34,6 +34,23 @@ export const STORY_TTL_HOURS = 24;
 export const CHAT_TEXT_MAX_LENGTH = 2000;
 export const CHAT_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png'] as const;
 export const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+export const CHAT_VIDEO_MIME_TYPES = ['video/mp4'] as const;
+export const CHAT_VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+export const CHAT_VIDEO_MAX_DURATION_SECONDS = 30;
+export const CHAT_AUDIO_MIME_TYPES = [
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/aac',
+  'audio/m4a',
+  'audio/x-m4a',
+] as const;
+export const CHAT_AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+export const CHAT_AUDIO_MAX_DURATION_SECONDS = 60;
 /** FR-RC-3 requirement / D3=A */
 export const CHAT_TYPING_HIDE_MS = 3000;
 

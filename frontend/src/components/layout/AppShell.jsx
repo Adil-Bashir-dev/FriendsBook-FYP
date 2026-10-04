@@ -3,7 +3,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { logoutUser } from '../../features/auth/authSlice';
 import {
+  chatMessageDeleted,
   chatMessageReceived,
+  chatMessageUpdated,
   chatStatusReceived,
   chatSyncReceived,
   loadConversationIfMissing,
@@ -78,6 +80,14 @@ function AppShell({ title, children }) {
         );
         dispatch(loadConversationIfMissing(payload?.conversationId));
       },
+      onChatMessageUpdated: (payload) => dispatch(chatMessageUpdated(payload)),
+      onChatMessageDeleted: (payload) =>
+        dispatch(
+          chatMessageDeleted({
+            ...payload,
+            currentUserId: user?.id,
+          }),
+        ),
       onChatStatus: (payload) => dispatch(chatStatusReceived(payload)),
       onChatTyping: (payload) => dispatch(typingUpdated(payload)),
       onPresenceUpdate: (payload) => dispatch(presenceUpdated(payload)),

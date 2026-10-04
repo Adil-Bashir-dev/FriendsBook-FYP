@@ -48,6 +48,8 @@ export class ChatGateway implements OnGatewayDisconnect {
       recipientId?: string;
       content?: string;
       imageUrl?: string;
+      videoUrl?: string;
+      audioUrl?: string;
       clientMessageId?: string;
     },
   ) {
@@ -62,6 +64,8 @@ export class ChatGateway implements OnGatewayDisconnect {
         recipientId: body?.recipientId,
         content: body?.content,
         imageUrl: body?.imageUrl,
+        videoUrl: body?.videoUrl,
+        audioUrl: body?.audioUrl,
         clientMessageId: body?.clientMessageId,
       });
       return { ok: true, ...result };
@@ -69,6 +73,48 @@ export class ChatGateway implements OnGatewayDisconnect {
       const message =
         error instanceof Error ? error.message : 'Failed to send message';
       this.logger.debug(`chat:send failed: ${message}`);
+      return { ok: false, error: message };
+    }
+  }
+
+  @SubscribeMessage('chat:edit')
+  async onEdit(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { messageId?: string; content?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.messageId) {
+      return { ok: false, error: 'Invalid payload' };
+    }
+    try {
+      const result = await this.chatService.editMessage(
+        userId,
+        body.messageId,
+        body.content,
+      );
+      return { ok: true, ...result };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to edit message';
+      return { ok: false, error: message };
+    }
+  }
+
+  @SubscribeMessage('chat:delete')
+  async onDelete(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { messageId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.messageId) {
+      return { ok: false, error: 'Invalid payload' };
+    }
+    try {
+      const result = await this.chatService.deleteMessage(userId, body.messageId);
+      return { ok: true, ...result };
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to delete message';
       return { ok: false, error: message };
     }
   }
