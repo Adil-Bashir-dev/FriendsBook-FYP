@@ -766,6 +766,9 @@ export class ChatService implements OnModuleInit {
       userId,
       messageId,
     );
+    if (message.callLog?.callId) {
+      throw new BadRequestException('Call records cannot be edited.');
+    }
     const hasMedia = Boolean(
       message.imageUrl || message.videoUrl || message.audioUrl,
     );
@@ -870,6 +873,92 @@ export class ChatService implements OnModuleInit {
     return { message, conversation };
   }
 
+  /** One call log per call id, visible in the shared conversation. */
+  async recordCallLog(input: {
+    conversationId: string;
+    callerId: string;
+    callId: string;
+    outcome: string;
+    durationSeconds?: number;
+  }) {
+    const clientMessageId = `call:${input.callId}`;
+    const existing = await this.messageModel
+      .findOne({ clientMessageId })
+      .exec();
+    if (existing) return this.toMessageDto(existing);
+
+    const conversation = await this.conversationModel
+      .findById(input.conversationId)
+      .exec();
+    if (!conversation) return null;
+
+    const minutes = Math.floor(Math.max(0, input.durationSeconds || 0) / 60);
+    const seconds = Math.max(0, Math.round(input.durationSeconds || 0)) % 60;
+    const clock = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    const content =
+      input.outcome === 'completed' || input.outcome === 'disconnected'
+        ? `Audio call • ${clock}`
+        : input.outcome === 'declined'
+          ? 'Audio call declined'
+          : input.outcome === 'cancelled'
+            ? 'Audio call cancelled'
+            : input.outcome === 'no-answer'
+              ? 'No answer'
+              : 'Audio call';
+
+    let created;
+    try {
+      created = await this.messageModel.create({
+        conversationId: conversation._id,
+        senderId: new Types.ObjectId(input.callerId),
+        content,
+        status: MessageStatus.SENT,
+        clientMessageId,
+        callLog: {
+          callId: input.callId,
+          callerId: input.callerId,
+          outcome: input.outcome,
+          durationSeconds: input.durationSeconds,
+        },
+      });
+    } catch {
+      const raced = await this.messageModel.findOne({ clientMessageId }).exec();
+      return raced ? this.toMessageDto(raced) : null;
+    }
+
+    conversation.lastMessageId = created._id;
+    const recipientId = conversation.participants
+      .map((id) => id.toString())
+      .find((id) => id !== input.callerId);
+    if (recipientId) {
+      const viewing = this.isViewingConversation(
+        recipientId,
+        conversation._id.toString(),
+      );
+      if (viewing) {
+        created.status = MessageStatus.SEEN;
+      } else {
+        this.bumpUnread(conversation, recipientId);
+        created.status = this.notificationsGateway.isUserOnline(recipientId)
+          ? MessageStatus.DELIVERED
+          : MessageStatus.SENT;
+      }
+      await created.save();
+    }
+    await conversation.save();
+
+    const messageDto = this.toMessageDto(created);
+    this.notificationsGateway.emitToUsers(
+      conversation.participants.map((id) => id.toString()),
+      'chat:message',
+      {
+        message: messageDto,
+        conversationId: conversation._id.toString(),
+      },
+    );
+    return messageDto;
+  }
+
   private toMessageDto(message: MessageDocument) {
     const deleted = Boolean(message.deletedAt);
     return {
@@ -880,6 +969,7 @@ export class ChatService implements OnModuleInit {
       imageUrl: deleted ? null : (message.imageUrl ?? null),
       videoUrl: deleted ? null : (message.videoUrl ?? null),
       audioUrl: deleted ? null : (message.audioUrl ?? null),
+      callLog: deleted ? null : (message.callLog ?? null),
       status: message.status,
       clientMessageId: message.clientMessageId ?? null,
       createdAt: message.createdAt,

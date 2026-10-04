@@ -36,6 +36,16 @@ import {
   disconnectAppSocket,
   getAppSocket,
 } from '../../services/socket';
+import CallOverlay from '../../features/calls/CallOverlay';
+import {
+  handleCallAccepted,
+  handleCallEnded,
+  handleCallMute,
+  handleCallSignal,
+  handleIncomingCall,
+  leaveCallBeforeLogout,
+  reconcileCallAfterConnect,
+} from '../../features/calls/callSession';
 import NotificationsBell from '../notifications/NotificationsBell';
 import StoryViewer from '../stories/StoryViewer';
 
@@ -92,7 +102,13 @@ function AppShell({ title, children }) {
       onChatTyping: (payload) => dispatch(typingUpdated(payload)),
       onPresenceUpdate: (payload) => dispatch(presenceUpdated(payload)),
       onPresenceSnapshot: (payload) => dispatch(presenceSnapshot(payload)),
+      onCallIncoming: (payload) => handleIncomingCall(payload),
+      onCallAccepted: (payload) => handleCallAccepted(payload),
+      onCallEnded: (payload) => handleCallEnded(payload),
+      onCallSignal: (payload) => handleCallSignal(payload),
+      onCallMute: (payload) => handleCallMute(payload),
       onSocketConnect: (socket) => {
+        reconcileCallAfterConnect(socket);
         const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
         socket.emit('chat:reconnect-sync', { since }, (response) => {
           if (response?.ok) dispatch(chatSyncReceived(response));
@@ -115,6 +131,7 @@ function AppShell({ title, children }) {
   }, [confirmLogout, loggingOut]);
 
   const onLogout = async () => {
+    leaveCallBeforeLogout();
     disconnectAppSocket();
     dispatch(resetNotificationsState());
     dispatch(resetChatState());
@@ -196,6 +213,7 @@ function AppShell({ title, children }) {
         </header>
         {children}
       </div>
+      <CallOverlay />
       <StoryViewer />
       {confirmLogout ? (
         <div

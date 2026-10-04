@@ -88,6 +88,21 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('presence:snapshot', (payload) => {
     handlersRef.onPresenceSnapshot?.(payload);
   });
+  socket.on('call:incoming', (payload) => {
+    handlersRef.onCallIncoming?.(payload);
+  });
+  socket.on('call:accepted', (payload) => {
+    handlersRef.onCallAccepted?.(payload);
+  });
+  socket.on('call:ended', (payload) => {
+    handlersRef.onCallEnded?.(payload);
+  });
+  socket.on('call:signal', (payload) => {
+    handlersRef.onCallSignal?.(payload);
+  });
+  socket.on('call:mute', (payload) => {
+    handlersRef.onCallMute?.(payload);
+  });
   socket.on('connect', () => {
     handlersRef.onSocketConnect?.(socket);
   });

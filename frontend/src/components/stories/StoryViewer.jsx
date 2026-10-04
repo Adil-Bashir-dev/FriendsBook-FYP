@@ -9,6 +9,7 @@ import {
   setViewerIndex,
   viewStory,
 } from '../../features/stories/storiesSlice';
+import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
 const SEGMENT_MS = 5000;
@@ -415,7 +416,7 @@ function StoryViewer() {
                             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5"
                           >
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 text-[11px] font-semibold text-white">
-                              {name.charAt(0).toUpperCase()}
+                              {nameInitials(name)}
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium text-white">

@@ -18,6 +18,7 @@ import {
   setPanelOpen,
 } from '../../features/notifications/notificationsSlice';
 import { openLikedStory } from '../../features/stories/storiesSlice';
+import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
 function isActionableFriendRequest(notification) {
@@ -268,7 +269,7 @@ function NotificationsBell() {
                         />
                       ) : (
                         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
-                          {(actorName || '?').charAt(0).toUpperCase()}
+                          {nameInitials(actorName) || '?'}
                         </span>
                       )
                     ) : null}

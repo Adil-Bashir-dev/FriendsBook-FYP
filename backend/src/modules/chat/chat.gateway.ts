@@ -8,6 +8,7 @@ import {
 } from '@nestjs/websockets';
 import { Socket } from 'socket.io';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { CallService } from './call.service';
 import { ChatService } from './chat.service';
 
 /**
@@ -25,6 +26,7 @@ export class ChatGateway implements OnGatewayDisconnect {
 
   constructor(
     private readonly chatService: ChatService,
+    private readonly callService: CallService,
     private readonly notificationsGateway: NotificationsGateway,
   ) {}
 
@@ -32,6 +34,7 @@ export class ChatGateway implements OnGatewayDisconnect {
     const userId = this.userId(client);
     if (!userId) return;
     this.chatService.clearActiveConversationForSocket(userId, client.id);
+    this.callService.scheduleDisconnect(userId);
   }
 
   private userId(client: Socket): string | null {
@@ -182,6 +185,90 @@ export class ChatGateway implements OnGatewayDisconnect {
       client.id,
     );
     return { ok: true };
+  }
+
+  @SubscribeMessage('call:invite')
+  async onCallInvite(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { conversationId?: string; recipientId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId) return { ok: false, error: 'Unauthorized' };
+    return this.callService.invite(
+      userId,
+      body?.conversationId || '',
+      body?.recipientId || '',
+    );
+  }
+
+  @SubscribeMessage('call:accept')
+  onCallAccept(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false, error: 'Invalid call.' };
+    return this.callService.accept(userId, body.callId);
+  }
+
+  @SubscribeMessage('call:decline')
+  decline(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false, error: 'Invalid call.' };
+    return this.callService.decline(userId, body.callId);
+  }
+
+  @SubscribeMessage('call:cancel')
+  cancelCall(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false, error: 'Invalid call.' };
+    return this.callService.cancel(userId, body.callId);
+  }
+
+  @SubscribeMessage('call:abandon')
+  abandonCall(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false };
+    return this.callService.abandon(userId, body.callId);
+  }
+
+  @SubscribeMessage('call:end')
+  endCall(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false, error: 'Invalid call.' };
+    return this.callService.end(userId, body.callId);
+  }
+
+  @SubscribeMessage('call:signal')
+  onCallSignal(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; data?: unknown },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false };
+    return this.callService.signal(userId, body.callId, body.data);
+  }
+
+  @SubscribeMessage('call:mute')
+  onCallMute(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { callId?: string; muted?: boolean },
+  ) {
+    const userId = this.userId(client);
+    if (!userId || !body?.callId) return { ok: false };
+    return this.callService.mute(userId, body.callId, !!body.muted);
   }
 
   @SubscribeMessage('chat:reconnect-sync')

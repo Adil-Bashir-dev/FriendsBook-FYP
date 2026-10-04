@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, MoreVertical, Pencil, Smile, Trash2 } from 'lucide-react';
+import { Mic, MoreVertical, Pencil, Phone, Smile, Trash2 } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
+import { nameInitials } from '../utils/nameInitials';
 import AppShell from '../components/layout/AppShell';
 import {
   clearChatMessages,
@@ -18,6 +19,7 @@ import {
   uploadChatImage,
   uploadChatVideo,
 } from '../features/chat/chatSlice';
+import { formatCallLog, requestOutgoingCall } from '../features/calls/callSession';
 import { getAppSocket } from '../services/socket';
 import { formatTimestamp } from '../utils/time';
 
@@ -111,7 +113,7 @@ function PersonAvatar({ user, online }) {
       {user?.profilePicture ? (
         <img src={user.profilePicture} alt="" className="h-full w-full object-cover" />
       ) : (
-        name.charAt(0).toUpperCase()
+        nameInitials(name)
       )}
     </span>
   );
@@ -681,6 +683,8 @@ function ChatPage() {
                       >
                         {c.lastMessage?.deleted
                           ? 'This message was deleted'
+                          : c.lastMessage?.callLog
+                            ? formatCallLog(c.lastMessage.callLog, user?.id)
                           : c.lastMessage?.content ||
                             (c.lastMessage?.imageUrl
                               ? 'Image'
@@ -711,6 +715,19 @@ function ChatPage() {
           ) : (
             <>
               <header className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-4 py-3">
+                <button
+                  type="button"
+                  aria-label="Audio call"
+                  className="rounded-full p-2 text-slate-700 hover:bg-slate-100"
+                  onClick={() =>
+                    requestOutgoingCall({
+                      conversationId: active.id,
+                      recipient: active.otherUser,
+                    })
+                  }
+                >
+                  <Phone className="h-4 w-4" />
+                </button>
                 <PersonAvatar user={active.otherUser} online={active.otherOnline} />
                 <div>
                   <p className="font-semibold text-slate-900">
@@ -732,12 +749,14 @@ function ChatPage() {
                 {messages.map((m) => {
                   const mine = m.senderId === user?.id;
                   const hasText = Boolean((m.content || '').trim());
-                  const canChange =
+                  const canDelete =
                     mine &&
                     !m.deleted &&
                     m.id &&
                     !m.pending &&
                     !String(m.id).startsWith('local-');
+                  const canEdit = canDelete && !m.callLog && hasText;
+                  const canChange = canDelete;
                   return (
                     <div
                       key={m.id}
@@ -775,7 +794,7 @@ function ChatPage() {
                                 role="menu"
                                 className="absolute right-0 top-6 z-20 w-32 overflow-hidden rounded-xl bg-white py-1 text-slate-800 shadow-lg ring-1 ring-slate-200"
                               >
-                                {hasText ? (
+                                {canEdit ? (
                                   <button
                                     type="button"
                                     role="menuitem"
@@ -806,6 +825,11 @@ function ChatPage() {
                         ) : null}
                         {m.deleted ? (
                           <p className="italic">This message was deleted</p>
+                        ) : m.callLog ? (
+                          <p className="flex items-center gap-1">
+                            <Phone className="h-3.5 w-3.5" />
+                            {formatCallLog(m.callLog, user?.id)}
+                          </p>
                         ) : null}
                         {!m.deleted && m.imageUrl ? (
                           <img
@@ -862,7 +886,7 @@ function ChatPage() {
                               </button>
                             </div>
                           </form>
-                        ) : !m.deleted && m.content ? (
+                        ) : !m.deleted && !m.callLog && m.content ? (
                           <p>{m.content}</p>
                         ) : null}
                         <p

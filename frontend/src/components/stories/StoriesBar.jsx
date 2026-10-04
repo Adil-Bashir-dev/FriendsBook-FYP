@@ -1,3 +1,5 @@
+import { nameInitials } from '../../utils/nameInitials';
+
 const UNSEEN_COLOR = '#25D366';
 const SEEN_COLOR = '#d1d5db';
 
@@ -86,7 +88,7 @@ function StoriesBar({
                     style={{ background: storyRingBackground(stories) }}
                   />
                   <span className="absolute inset-[4px] flex items-center justify-center rounded-full bg-white text-sm font-semibold text-slate-900">
-                    {(ring.author?.fullName || '?').charAt(0).toUpperCase()}
+                    {nameInitials(ring.author?.fullName) || '?'}
                   </span>
                 </span>
                 <span className="w-full truncate text-center text-[11px] text-slate-600">

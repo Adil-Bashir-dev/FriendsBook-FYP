@@ -5,6 +5,7 @@ import { MediaModule } from '../media/media.module';
 import { ModerationModule } from '../moderation/moderation.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
+import { CallService } from './call.service';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
@@ -27,7 +28,7 @@ import { Message, MessageSchema } from './schemas/message.schema';
     NotificationsModule,
   ],
   controllers: [ChatController],
-  providers: [ChatService, ChatGateway],
+  providers: [ChatService, CallService, ChatGateway],
   exports: [ChatService],
 })
 export class ChatModule {}
