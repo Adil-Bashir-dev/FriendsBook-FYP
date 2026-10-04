@@ -162,4 +162,32 @@ describe('AuthService', () => {
     expect(user.lockUntil).toBeInstanceOf(Date);
     expect(user.lockUntil!.getTime() - Date.now()).toBeGreaterThan(14 * 60 * 1000);
   });
+
+  it('sends a reset OTP only when the email is registered', async () => {
+    usersService.findByEmail = jest.fn().mockResolvedValue({
+      email: 'test@example.com',
+      passwordHash: 'hash',
+    });
+
+    const result = await service.forgotPassword({ email: 'test@example.com' });
+
+    expect(otpModel.create).toHaveBeenCalled();
+    expect(mailService.sendOtpEmail).toHaveBeenCalledWith(
+      'test@example.com',
+      expect.any(String),
+      OtpPurpose.PASSWORD_RESET,
+    );
+    expect(result.message).toMatch(/OTP/i);
+  });
+
+  it('does not send a reset OTP when the email is not registered', async () => {
+    usersService.findByEmail = jest.fn().mockResolvedValue(null);
+
+    await expect(
+      service.forgotPassword({ email: 'missing@example.com' }),
+    ).rejects.toThrow('No account found with this email.');
+
+    expect(otpModel.create).not.toHaveBeenCalled();
+    expect(mailService.sendOtpEmail).not.toHaveBeenCalled();
+  });
 });

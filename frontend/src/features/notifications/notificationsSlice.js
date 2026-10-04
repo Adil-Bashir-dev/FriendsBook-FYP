@@ -4,6 +4,7 @@ import {
   cancelFriendRequest,
   rejectFriendRequest,
 } from '../friends/friendsSlice';
+import { deleteStory, storyDeleted } from '../stories/storiesSlice';
 import { notificationsApi } from '../../services/api';
 
 const initialState = {
@@ -14,10 +15,28 @@ const initialState = {
   status: 'idle',
   error: null,
   info: null,
+  revision: 0,
 };
 
 function getToken(getState) {
   return getState().auth.accessToken;
+}
+
+function isStoryLikeNotification(notification) {
+  return (
+    notification?.type === 'like' &&
+    typeof notification.message === 'string' &&
+    notification.message.toLowerCase().includes('liked your story')
+  );
+}
+
+function markStoryUnavailable(state, storyId) {
+  if (!storyId) return;
+  state.items = state.items.map((notification) =>
+    isStoryLikeNotification(notification) && notification.referenceId === storyId
+      ? { ...notification, storyAvailable: false }
+      : notification,
+  );
 }
 
 function isIncomingFriendRequest(notification) {
@@ -46,8 +65,10 @@ function markRequestNotificationsHandled(state, referenceId, notificationId) {
 export const loadNotifications = createAsyncThunk(
   'notifications/load',
   async (_, { getState, rejectWithValue }) => {
+    const revision = getState().notifications.revision;
     try {
-      return await notificationsApi.list(getToken(getState));
+      const data = await notificationsApi.list(getToken(getState));
+      return { ...data, revision };
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -82,9 +103,10 @@ export const markNotificationRead = createAsyncThunk(
 
 export const markAllNotificationsRead = createAsyncThunk(
   'notifications/markAllRead',
-  async (_, { getState, rejectWithValue }) => {
+  async (options, { getState, rejectWithValue }) => {
     try {
-      return await notificationsApi.markAllRead(getToken(getState));
+      const data = await notificationsApi.markAllRead(getToken(getState));
+      return { ...data, silent: Boolean(options?.silent) };
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -132,6 +154,9 @@ const notificationsSlice = createSlice({
       state.error = null;
       state.info = null;
     },
+    markStoryNotificationUnavailable(state, action) {
+      markStoryUnavailable(state, action.payload);
+    },
     resetNotificationsState() {
       return initialState;
     },
@@ -139,14 +164,22 @@ const notificationsSlice = createSlice({
   extraReducers: (builder) => {
     builder
       .addCase(loadNotifications.pending, (state) => {
-        state.status = 'loading';
+        if (state.items.length === 0) state.status = 'loading';
         state.error = null;
       })
       .addCase(loadNotifications.fulfilled, (state, action) => {
+        if (action.payload.revision !== state.revision) return;
+        const incoming = action.payload.notifications || [];
+        const incomingIds = new Set(incoming.map((notification) => notification.id));
+        const arrivedDuringLoad = state.items.filter(
+          (notification) => notification.id && !incomingIds.has(notification.id),
+        );
         state.status = 'succeeded';
-        state.items = action.payload.notifications || [];
-        state.unreadCount = action.payload.unreadCount ?? 0;
-        state.total = action.payload.total ?? state.items.length;
+        state.items = [...arrivedDuringLoad, ...incoming];
+        state.unreadCount =
+          (action.payload.unreadCount ?? 0) +
+          arrivedDuringLoad.filter((notification) => !notification.isRead).length;
+        state.total = (action.payload.total ?? incoming.length) + arrivedDuringLoad.length;
       })
       .addCase(loadNotifications.rejected, (state, action) => {
         state.status = 'failed';
@@ -154,6 +187,13 @@ const notificationsSlice = createSlice({
       })
       .addCase(loadUnreadCount.fulfilled, (state, action) => {
         state.unreadCount = action.payload.unreadCount ?? 0;
+      })
+      .addCase(markAllNotificationsRead.pending, (state) => {
+        state.items = state.items.map((notification) => ({
+          ...notification,
+          isRead: true,
+        }));
+        state.unreadCount = 0;
       })
       .addCase(markNotificationRead.fulfilled, (state, action) => {
         const updated = action.payload.notification;
@@ -165,7 +205,12 @@ const notificationsSlice = createSlice({
       .addCase(markAllNotificationsRead.fulfilled, (state, action) => {
         state.items = state.items.map((n) => ({ ...n, isRead: true }));
         state.unreadCount = action.payload.unreadCount ?? 0;
-        state.info = action.payload.message || 'All notifications marked as read.';
+        if (!action.payload.silent) {
+          state.info = action.payload.message || 'All notifications marked as read.';
+        }
+      })
+      .addCase(clearAllNotifications.pending, (state) => {
+        state.revision += 1;
       })
       .addCase(clearAllNotifications.fulfilled, (state, action) => {
         state.items = [];
@@ -190,6 +235,12 @@ const notificationsSlice = createSlice({
       })
       .addCase(cancelFriendRequest.fulfilled, (state, action) => {
         markRequestNotificationsHandled(state, action.meta.arg);
+      })
+      .addCase(storyDeleted, (state, action) => {
+        markStoryUnavailable(state, action.payload?.storyId);
+      })
+      .addCase(deleteStory.fulfilled, (state, action) => {
+        markStoryUnavailable(state, action.payload?.storyId);
       });
   },
 });
@@ -200,6 +251,7 @@ export const {
   friendRequestNotificationHandled,
   notificationReceived,
   clearNotificationsMessages,
+  markStoryNotificationUnavailable,
   resetNotificationsState,
 } = notificationsSlice.actions;
 

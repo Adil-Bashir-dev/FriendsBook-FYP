@@ -2,6 +2,7 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
+import { Story } from '../stories/schemas/story.schema';
 import { User } from '../users/schemas/user.schema';
 import { FriendRequest } from '../friends/schemas/friend-request.schema';
 import { NotificationsGateway } from './notifications.gateway';
@@ -64,6 +65,7 @@ describe('NotificationsService', () => {
         NotificationsService,
         { provide: getModelToken(Notification.name), useValue: notificationModel },
         { provide: getModelToken(User.name), useValue: userModel },
+        { provide: getModelToken(Story.name), useValue: { find: jest.fn() } },
         { provide: getModelToken(FriendRequest.name), useValue: friendRequestModel },
         { provide: NotificationsGateway, useValue: gateway },
       ],

@@ -49,6 +49,9 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('story:view', (payload) => {
     handlers.onStoryView?.(payload);
   });
+  socket.on('story:like', (payload) => {
+    handlers.onStoryLike?.(payload);
+  });
   socket.on('story:deleted', (payload) => {
     handlers.onStoryDeleted?.(payload);
   });

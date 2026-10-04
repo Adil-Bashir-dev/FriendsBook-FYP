@@ -220,6 +220,8 @@ export const storiesApi = {
     request(`/stories/${storyId}`, { accessToken }),
   viewers: (storyId, accessToken) =>
     request(`/stories/${storyId}/viewers`, { accessToken }),
+  like: (storyId, accessToken) =>
+    request(`/stories/${storyId}/like`, { method: 'POST', accessToken }),
   remove: (storyId, accessToken) =>
     request(`/stories/${storyId}`, { method: 'DELETE', accessToken }),
 };

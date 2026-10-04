@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -15,6 +15,14 @@ function ForgotPasswordPage() {
   const navigate = useNavigate();
   const { status, error, info } = useSelector((state) => state.auth);
   const [email, setEmail] = useState('');
+
+  useEffect(() => {
+    if (!info) return undefined;
+    const timer = window.setTimeout(() => {
+      dispatch(clearAuthMessages());
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [info, dispatch]);
 
   const onSubmit = async (event) => {
     event.preventDefault();

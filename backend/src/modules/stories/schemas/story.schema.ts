@@ -53,6 +53,10 @@ export class Story {
   @Prop({ type: [StoryViewerEntry], default: [] })
   viewers!: StoryViewerEntry[];
 
+  /** One like per user. Existing stories omit this field until the first like. */
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'User' }], default: [] })
+  likes!: Types.ObjectId[];
+
   /** Indexed only via TTL below (D7=A) — do not also set index:true here. */
   @Prop({ required: true })
   expiresAt!: Date;

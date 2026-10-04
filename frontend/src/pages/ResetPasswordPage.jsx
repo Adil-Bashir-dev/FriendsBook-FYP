@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -22,6 +22,14 @@ function ResetPasswordPage() {
     confirmPassword: '',
   });
   const resending = resendStatus === 'loading';
+
+  useEffect(() => {
+    if (!info) return undefined;
+    const timer = window.setTimeout(() => {
+      dispatch(clearAuthMessages());
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [info, dispatch]);
 
   const onChange = (event) => {
     setForm((prev) => ({ ...prev, [event.target.name]: event.target.value }));

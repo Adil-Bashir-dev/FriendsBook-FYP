@@ -58,7 +58,7 @@ export class UsersService {
   }
 
   async updateById(id: string, update: Partial<User>): Promise<UserDocument | null> {
-    return this.userModel.findByIdAndUpdate(id, update, { new: true }).exec();
+    return this.userModel.findByIdAndUpdate(id, update, { returnDocument: 'after' }).exec();
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto): Promise<UserDocument> {
@@ -75,7 +75,7 @@ export class UsersService {
     }
 
     const user = await this.userModel
-      .findByIdAndUpdate(userId, update, { new: true })
+      .findByIdAndUpdate(userId, update, { returnDocument: 'after' })
       .exec();
     if (!user || !user.isActive) {
       throw new NotFoundException('User not found');

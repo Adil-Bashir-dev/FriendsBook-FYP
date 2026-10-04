@@ -59,6 +59,14 @@ export class StoriesController {
     return this.storiesService.deleteStory(req.user.userId, id);
   }
 
+  @Post(':id/like')
+  like(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.storiesService.likeStory(req.user.userId, id);
+  }
+
   @Get(':id/viewers')
   viewers(
     @Req() req: { user: { userId: string } },

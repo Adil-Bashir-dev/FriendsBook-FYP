@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronUp, MoreVertical } from 'lucide-react';
+import { ChevronDown, ChevronUp, Heart, MoreVertical } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import {
   closeStoryViewer,
   deleteStory,
+  likeStory,
   loadStoryViewers,
   setViewerIndex,
   viewStory,
@@ -12,9 +13,23 @@ import { formatTimestamp } from '../../utils/time';
 
 const SEGMENT_MS = 5000;
 
+function storyMediaSrc(url, token) {
+  if (!url || !token) return url;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (!parsed.searchParams.has('access_token')) {
+      parsed.searchParams.set('access_token', token);
+    }
+    return parsed.toString();
+  } catch {
+    const join = url.includes('?') ? '&' : '?';
+    return `${url}${join}access_token=${encodeURIComponent(token)}`;
+  }
+}
+
 function StoryViewer() {
   const dispatch = useDispatch();
-  const { user } = useSelector((state) => state.auth);
+  const { user, accessToken } = useSelector((state) => state.auth);
   const { viewer, viewersList, deleteStatus } = useSelector(
     (state) => state.stories,
   );
@@ -24,6 +39,7 @@ function StoryViewer() {
   const [deleteError, setDeleteError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
+  const [likeError, setLikeError] = useState('');
   const timerRef = useRef(null);
   const videoRef = useRef(null);
   const elapsedRef = useRef(0);
@@ -44,15 +60,19 @@ function StoryViewer() {
     setProgress(0);
     setPaused(false);
     setDeleteError('');
+    setLikeError('');
     setMenuOpen(false);
     setViewersOpen(false);
   }, [current?.id]);
 
   useEffect(() => {
-    if (!deleteError) return undefined;
-    const timer = window.setTimeout(() => setDeleteError(''), 2500);
+    if (!deleteError && !likeError) return undefined;
+    const timer = window.setTimeout(() => {
+      setDeleteError('');
+      setLikeError('');
+    }, 2500);
     return () => window.clearTimeout(timer);
-  }, [deleteError]);
+  }, [deleteError, likeError]);
 
   useEffect(() => {
     if (!current?.id) return undefined;
@@ -155,6 +175,16 @@ function StoryViewer() {
     setMuted(nextMuted);
     setMenuOpen(false);
   };
+  const onLike = (event) => {
+    event.stopPropagation();
+    if (!current?.id || current.likedByMe) return;
+    setLikeError('');
+    dispatch(likeStory(current.id)).then((result) => {
+      if (likeStory.rejected.match(result)) {
+        setLikeError(result.payload || 'Could not like this story');
+      }
+    });
+  };
   const toggleViewers = (event) => {
     event.stopPropagation();
     if (viewersOpen) {
@@ -217,6 +247,24 @@ function StoryViewer() {
                 : ''}
             </p>
           </div>
+          <div className="flex items-center gap-2">
+            {!isOwner ? (
+              <button
+                type="button"
+                aria-label={current.likedByMe ? 'Liked' : 'Like story'}
+                aria-pressed={!!current.likedByMe}
+                disabled={!!current.likedByMe}
+                className="rounded-full bg-white/15 p-1.5 disabled:opacity-100"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={onLike}
+              >
+                <Heart
+                  className={`h-4 w-4 ${
+                    current.likedByMe ? 'fill-rose-500 text-rose-500' : ''
+                  }`}
+                />
+              </button>
+            ) : null}
           <div className="relative">
             <button
               type="button"
@@ -272,11 +320,12 @@ function StoryViewer() {
               </div>
             ) : null}
           </div>
+          </div>
         </div>
 
-        {deleteError ? (
+        {deleteError || likeError ? (
           <p className="absolute inset-x-4 top-16 z-20 rounded bg-rose-600/90 px-3 py-2 text-xs">
-            {deleteError}
+            {deleteError || likeError}
           </p>
         ) : null}
 
@@ -293,7 +342,7 @@ function StoryViewer() {
           <video
             ref={videoRef}
             key={current.id}
-            src={current.mediaUrl}
+            src={storyMediaSrc(current.mediaUrl, accessToken)}
             className="h-full w-full object-contain"
             playsInline
             muted={muted}
@@ -301,7 +350,7 @@ function StoryViewer() {
           />
         ) : (
           <img
-            src={current.mediaUrl}
+            src={storyMediaSrc(current.mediaUrl, accessToken)}
             alt=""
             draggable={false}
             className="h-full w-full select-none object-contain"
@@ -376,6 +425,12 @@ function StoryViewer() {
                                 {formatTimestamp(v.viewedAt)}
                               </span>
                             </span>
+                            {v.liked ? (
+                              <Heart
+                                className="h-4 w-4 shrink-0 fill-rose-500 text-rose-500"
+                                aria-label="Liked this story"
+                              />
+                            ) : null}
                           </li>
                         );
                       })

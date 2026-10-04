@@ -421,7 +421,7 @@ export class MarketplaceService {
           fetchedAt: now,
           expiresAt,
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       )
       .exec();
   }

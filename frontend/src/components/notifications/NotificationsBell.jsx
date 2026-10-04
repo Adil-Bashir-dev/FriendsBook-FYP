@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -14,9 +14,11 @@ import {
   loadNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  markStoryNotificationUnavailable,
   setPanelOpen,
-  togglePanel,
 } from '../../features/notifications/notificationsSlice';
+import { openLikedStory } from '../../features/stories/storiesSlice';
+import { formatTimestamp } from '../../utils/time';
 
 function isActionableFriendRequest(notification) {
   return (
@@ -26,6 +28,19 @@ function isActionableFriendRequest(notification) {
     !!notification.referenceId &&
     !notification.isHandled
   );
+}
+
+function isStoryLike(notification) {
+  return (
+    notification?.type === 'like' &&
+    typeof notification.message === 'string' &&
+    notification.message.toLowerCase().includes('liked your story')
+  );
+}
+
+function notificationIsEmphasized(notification) {
+  if (isStoryLike(notification)) return notification.storyAvailable !== false;
+  return !notification.isRead;
 }
 
 function requestAlreadySettled(message) {
@@ -48,6 +63,7 @@ function NotificationsBell() {
   const [requestPopup, setRequestPopup] = useState(null);
   const [popupBusy, setPopupBusy] = useState(false);
   const [popupError, setPopupError] = useState('');
+  const rootRef = useRef(null);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -64,12 +80,35 @@ function NotificationsBell() {
     }
   }, [items, requestPopup]);
 
+  useEffect(() => {
+    if (!panelOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) {
+        dispatch(setPanelOpen(false));
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [panelOpen, dispatch]);
+
   const openPanel = () => {
-    dispatch(togglePanel());
-    if (!panelOpen) {
-      dispatch(clearNotificationsMessages());
-      dispatch(loadNotifications());
+    if (panelOpen) {
+      dispatch(setPanelOpen(false));
+      return;
     }
+    dispatch(setPanelOpen(true));
+    dispatch(clearNotificationsMessages());
+    const refresh = async () => {
+      if (unreadCount > 0) {
+        const marked = await dispatch(markAllNotificationsRead({ silent: true }));
+        if (markAllNotificationsRead.rejected.match(marked)) {
+          dispatch(loadNotifications());
+          return;
+        }
+      }
+      dispatch(loadNotifications());
+    };
+    refresh();
   };
 
   const onMarkRead = (notification) => {
@@ -78,7 +117,17 @@ function NotificationsBell() {
     }
   };
 
-  const onOpenItem = (notification) => {
+  const onOpenItem = async (notification) => {
+    if (isStoryLike(notification)) {
+      if (notification.storyAvailable === false || !notification.referenceId) return;
+      const result = await dispatch(openLikedStory(notification.referenceId));
+      if (openLikedStory.rejected.match(result)) {
+        dispatch(markStoryNotificationUnavailable(notification.referenceId));
+        return;
+      }
+      dispatch(setPanelOpen(false));
+      return;
+    }
     if (isActionableFriendRequest(notification)) {
       onMarkRead(notification);
       setPopupError('');
@@ -139,7 +188,7 @@ function NotificationsBell() {
   };
 
   return (
-    <div className="relative">
+    <div className="relative" ref={rootRef}>
       <button
         type="button"
         onClick={openPanel}
@@ -192,26 +241,52 @@ function NotificationsBell() {
           <ul className="max-h-80 space-y-2 overflow-y-auto">
             {items.map((notification) => {
               const actionable = isActionableFriendRequest(notification);
+              const storyLike = isStoryLike(notification);
+              const emphasized = notificationIsEmphasized(notification);
+              const actorName = notification.actor?.fullName || '';
+              const createdLabel = formatTimestamp(notification.createdAt);
               return (
                 <li
                   key={notification.id}
                   className={`rounded-lg border px-3 py-2 ${
-                    notification.isRead
-                      ? 'border-slate-100 bg-white text-slate-600'
-                      : 'border-slate-200 bg-slate-50 font-medium text-slate-900'
+                    emphasized
+                      ? 'border-slate-200 bg-slate-50 font-medium text-slate-900'
+                      : 'border-slate-100 bg-white font-normal text-slate-600'
                   }`}
                 >
                   <button
                     type="button"
-                    className="w-full text-left text-sm"
+                    className="flex w-full items-start gap-2 text-left text-sm"
                     onClick={() => onOpenItem(notification)}
                   >
-                    {notification.message}
-                    {actionable ? (
-                      <span className="mt-1 block text-xs font-medium text-slate-500">
-                        Open to accept or decline
-                      </span>
+                    {storyLike ? (
+                      notification.actor?.profilePicture ? (
+                        <img
+                          src={notification.actor.profilePicture}
+                          alt=""
+                          className="mt-0.5 h-8 w-8 shrink-0 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+                          {(actorName || '?').charAt(0).toUpperCase()}
+                        </span>
+                      )
                     ) : null}
+                    <span className="min-w-0 flex-1">
+                      <span className={emphasized ? 'font-semibold' : 'font-normal'}>
+                        {notification.message}
+                      </span>
+                      {createdLabel ? (
+                        <span className="mt-1 block text-xs font-normal text-slate-500">
+                          {createdLabel}
+                        </span>
+                      ) : null}
+                      {actionable ? (
+                        <span className="mt-1 block text-xs font-medium text-slate-500">
+                          Open to accept or decline
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                 </li>
               );

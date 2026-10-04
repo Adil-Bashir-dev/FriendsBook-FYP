@@ -21,6 +21,7 @@ import {
 } from '../../features/notifications/notificationsSlice';
 import {
   storyDeleted,
+  storyLiked,
   storyReceived,
   storyViewUpdated,
 } from '../../features/stories/storiesSlice';
@@ -30,6 +31,7 @@ import {
   getAppSocket,
 } from '../../services/socket';
 import NotificationsBell from '../notifications/NotificationsBell';
+import StoryViewer from '../stories/StoryViewer';
 
 function AppShell({ title, children }) {
   const dispatch = useDispatch();
@@ -52,6 +54,8 @@ function AppShell({ title, children }) {
       onStoryNew: (payload) =>
         dispatch(storyReceived({ ...payload, currentUserId: user?.id })),
       onStoryView: (payload) => dispatch(storyViewUpdated(payload)),
+      onStoryLike: (payload) =>
+        dispatch(storyLiked({ ...payload, currentUserId: user?.id })),
       onStoryDeleted: (payload) => dispatch(storyDeleted(payload)),
       onChatMessage: (payload) =>
         dispatch(
@@ -141,6 +145,7 @@ function AppShell({ title, children }) {
         </header>
         {children}
       </div>
+      <StoryViewer />
     </main>
   );
 }

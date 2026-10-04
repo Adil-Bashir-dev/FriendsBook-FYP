@@ -10,6 +10,8 @@ const initialState = {
   info: null,
   viewer: null,
   viewersList: null,
+  likedViewerIds: {},
+  likingIds: [],
 };
 
 function patchStoryInRings(state, storyId, patch) {
@@ -186,6 +188,85 @@ export const deleteStory = createAsyncThunk(
   },
 );
 
+function findLoadedStory(storiesState, storyId) {
+  const open = storiesState.viewer?.ring?.stories?.find((story) => story.id === storyId);
+  if (open) return open;
+  for (const ring of storiesState.rings || []) {
+    const found = ring.stories?.find((story) => story.id === storyId);
+    if (found) return found;
+  }
+  return null;
+}
+
+export const likeStory = createAsyncThunk(
+  'stories/like',
+  async (storyId, { getState, rejectWithValue }) => {
+    try {
+      return await storiesApi.like(storyId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+  {
+    condition: (storyId, { getState }) => {
+      const stories = getState().stories;
+      if (stories.likingIds?.includes(storyId)) return false;
+      if (findLoadedStory(stories, storyId)?.likedByMe) return false;
+      return true;
+    },
+  },
+);
+
+export const openLikedStory = createAsyncThunk(
+  'stories/openLiked',
+  async (storyId, { getState, dispatch, rejectWithValue }) => {
+    const token = getToken(getState);
+    const targetId = String(storyId);
+    let rings = getState().stories.rings || [];
+    try {
+      const listed = await storiesApi.list(token);
+      if (Array.isArray(listed?.rings)) rings = listed.rings;
+    } catch {
+      // Use the stories already loaded in the app.
+    }
+
+    const ring = rings.find((item) =>
+      (item.stories || []).some((segment) => String(segment.id) === targetId),
+    );
+    if (ring) {
+      const index = ring.stories.findIndex((segment) => String(segment.id) === targetId);
+      dispatch(
+        openStoryViewer({
+          ring,
+          index: index >= 0 ? index : 0,
+        }),
+      );
+      return { storyId: targetId };
+    }
+
+    try {
+      const data = await storiesApi.getOne(storyId, token);
+      const story = data?.story;
+      if (!story?.id) return rejectWithValue({ storyId });
+      dispatch(
+        openStoryViewer({
+          ring: {
+            authorId: story.authorId,
+            author: story.author,
+            hasUnseen: false,
+            storyCount: 1,
+            stories: [story],
+          },
+          index: 0,
+        }),
+      );
+      return { storyId: story.id };
+    } catch (error) {
+      return rejectWithValue({ storyId, message: error.message });
+    }
+  },
+);
+
 export const loadStoryViewers = createAsyncThunk(
   'stories/viewers',
   async (storyId, { getState, rejectWithValue }) => {
@@ -217,9 +298,39 @@ const storiesSlice = createSlice({
       const openId = state.viewer?.ring?.stories?.[state.viewer.index]?.id;
       const viewer = action.payload?.viewer;
       if (viewer?.userId && openId === storyId && Array.isArray(state.viewersList)) {
-        if (!state.viewersList.some((item) => item.userId === viewer.userId)) {
-          state.viewersList = [...state.viewersList, viewer];
+        const liked =
+          viewer.liked === true ||
+          (state.likedViewerIds[storyId] || []).includes(viewer.userId);
+        const existing = state.viewersList.find((item) => item.userId === viewer.userId);
+        if (!existing) {
+          state.viewersList = [...state.viewersList, { ...viewer, liked }];
+        } else if (liked && !existing.liked) {
+          state.viewersList = state.viewersList.map((item) =>
+            item.userId === viewer.userId ? { ...item, liked: true } : item,
+          );
         }
+      }
+    },
+    storyLiked(state, action) {
+      const storyId = action.payload?.storyId;
+      const userId = action.payload?.userId;
+      if (!storyId || !userId || action.payload?.liked !== true) return;
+
+      const known = state.likedViewerIds[storyId] || [];
+      if (!known.includes(userId)) {
+        state.likedViewerIds[storyId] = [...known, userId];
+      }
+
+      if (String(action.payload.currentUserId) === String(userId)) {
+        patchStoryInRings(state, storyId, { likedByMe: true });
+        patchOpenViewer(state, storyId, { likedByMe: true });
+      }
+
+      const openId = state.viewer?.ring?.stories?.[state.viewer.index]?.id;
+      if (openId === storyId && Array.isArray(state.viewersList)) {
+        state.viewersList = state.viewersList.map((item) =>
+          item.userId === userId ? { ...item, liked: true } : item,
+        );
       }
     },
     storyDeleted(state, action) {
@@ -335,7 +446,13 @@ const storiesSlice = createSlice({
           const stories = ring.stories.map((item) => {
             if (storyKey(item) !== key) return item;
             touched = true;
-            return { ...item, ...story, id: item.id ?? story.id, viewerHasViewed: true };
+            return {
+              ...item,
+              ...story,
+              id: item.id ?? story.id,
+              viewerHasViewed: true,
+              likedByMe: Boolean(item.likedByMe || story.likedByMe),
+            };
           });
           if (!touched) return ring;
           return {
@@ -344,7 +461,14 @@ const storiesSlice = createSlice({
             hasUnseen: stories.some((item) => item.viewerHasViewed !== true),
           };
         });
-        patchOpenViewer(state, story.id, { ...story, viewerHasViewed: true });
+        const openStory = state.viewer?.ring?.stories?.find(
+          (item) => storyKey(item) === key,
+        );
+        patchOpenViewer(state, story.id, {
+          ...story,
+          viewerHasViewed: true,
+          likedByMe: Boolean(openStory?.likedByMe || story.likedByMe),
+        });
       })
       .addCase(viewStory.rejected, (state, action) => {
         revertOptimisticRingView(state, action.meta.arg);
@@ -362,6 +486,26 @@ const storiesSlice = createSlice({
         state.deleteStatus = 'failed';
         state.error = action.payload || 'Failed to delete story';
       })
+      .addCase(likeStory.pending, (state, action) => {
+        const storyId = action.meta.arg;
+        if (!state.likingIds.includes(storyId)) state.likingIds.push(storyId);
+        patchStoryInRings(state, storyId, { likedByMe: true });
+        patchOpenViewer(state, storyId, { likedByMe: true });
+      })
+      .addCase(likeStory.fulfilled, (state, action) => {
+        const storyId = action.meta.arg;
+        state.likingIds = state.likingIds.filter((id) => id !== storyId);
+        const story = action.payload?.story;
+        if (!story?.id) return;
+        patchStoryInRings(state, story.id, { likedByMe: true });
+        patchOpenViewer(state, story.id, { likedByMe: true });
+      })
+      .addCase(likeStory.rejected, (state, action) => {
+        const storyId = action.meta.arg;
+        state.likingIds = state.likingIds.filter((id) => id !== storyId);
+        patchStoryInRings(state, storyId, { likedByMe: false });
+        patchOpenViewer(state, storyId, { likedByMe: false });
+      })
       .addCase(loadStoryViewers.fulfilled, (state, action) => {
         state.viewersList = action.payload.viewers || [];
       })
@@ -374,6 +518,7 @@ const storiesSlice = createSlice({
 export const {
   clearStoriesMessages,
   storyViewUpdated,
+  storyLiked,
   storyDeleted,
   storyReceived,
   openStoryViewer,

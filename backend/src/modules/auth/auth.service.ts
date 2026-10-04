@@ -140,8 +140,7 @@ export class AuthService {
     } else {
       const user = await this.usersService.findByEmail(email);
       if (!user) {
-        // Avoid account enumeration; still return a single response shape.
-        message = 'If the email is registered, a new OTP has been sent.';
+        throw new BadRequestException('No account found with this email.');
       } else {
         await this.createAndSendOtp({
           email,
@@ -205,21 +204,22 @@ export class AuthService {
     const email = dto.email.toLowerCase().trim();
     const user = await this.usersService.findByEmail(email);
 
-    if (user && !user.passwordHash) {
+    if (!user) {
+      throw new BadRequestException('No account found with this email.');
+    }
+
+    if (!user.passwordHash) {
       throw new BadRequestException(
         'This account uses Google sign-in and does not have a password to reset.',
       );
     }
 
-    if (user) {
-      await this.createAndSendOtp({
-        email,
-        purpose: OtpPurpose.PASSWORD_RESET,
-      });
-      this.logger.log(`AUTH_EVENT type=password_reset_requested email=${email}`);
-    }
+    await this.createAndSendOtp({
+      email,
+      purpose: OtpPurpose.PASSWORD_RESET,
+    });
+    this.logger.log(`AUTH_EVENT type=password_reset_requested email=${email}`);
 
-    // Single response shape (avoids account enumeration when user is missing).
     return {
       message:
         'If the email is registered, an OTP has been sent for password reset.',

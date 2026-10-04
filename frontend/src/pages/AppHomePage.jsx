@@ -4,7 +4,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AppShell from '../components/layout/AppShell';
 import StoriesBar from '../components/stories/StoriesBar';
-import StoryViewer from '../components/stories/StoryViewer';
 import { fetchCurrentUser } from '../features/auth/authSlice';
 import {
   addComment,
@@ -383,8 +382,6 @@ function AppHomePage() {
         </div>
       ) : null}
       </StoriesBar>
-
-      <StoryViewer />
 
       <section className="rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200">
         <button

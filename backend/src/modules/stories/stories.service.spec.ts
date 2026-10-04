@@ -10,6 +10,8 @@ import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/schemas/notification.schema';
 import { UsersService } from '../users/users.service';
 import { StoriesService } from './stories.service';
 import { Story, StoryMediaType, StoryStatus } from './schemas/story.schema';
@@ -24,7 +26,9 @@ describe('StoriesService', () => {
     create: jest.Mock;
     find: jest.Mock;
     findById: jest.Mock;
+    findOneAndUpdate: jest.Mock;
   };
+  let notificationsService: { createNotification: jest.Mock };
   let mediaService: { saveUploads: jest.Mock; deleteStoredUpload: jest.Mock };
   let moderationService: {
     evaluateForPublish: jest.Mock;
@@ -50,7 +54,9 @@ describe('StoriesService', () => {
       create: jest.fn(),
       find: jest.fn(),
       findById: jest.fn(),
+      findOneAndUpdate: jest.fn(),
     };
+    notificationsService = { createNotification: jest.fn().mockResolvedValue({}) };
     mediaService = {
       saveUploads: jest.fn().mockResolvedValue([
         { url: 'http://localhost/uploads/a.png', mimeType: 'image/png', size: 1024, kind: 'image' },
@@ -95,6 +101,7 @@ describe('StoriesService', () => {
         { provide: MediaService, useValue: mediaService },
         { provide: ModerationService, useValue: moderationService },
         { provide: NotificationsGateway, useValue: notificationsGateway },
+        { provide: NotificationsService, useValue: notificationsService },
       ],
     }).compile();
 
@@ -475,5 +482,117 @@ describe('StoriesService', () => {
       BadRequestException,
     );
     expect(storyModel.findById).not.toHaveBeenCalled();
+  });
+
+  function publishedStory(extra: Record<string, unknown> = {}) {
+    return {
+      _id: new Types.ObjectId(storyId),
+      authorId: new Types.ObjectId(userId),
+      mediaUrl: 'http://localhost/uploads/a.png',
+      mediaType: StoryMediaType.IMAGE,
+      caption: '',
+      backgroundColor: '',
+      viewers: [
+        { userId: new Types.ObjectId(otherId), viewedAt: new Date() },
+      ],
+      likes: [] as Types.ObjectId[],
+      expiresAt: new Date(Date.now() + 100000),
+      status: StoryStatus.PUBLISHED,
+      createdAt: new Date(),
+      save: jest.fn(),
+      ...extra,
+    };
+  }
+
+  it('lets a friend like a story once and notifies the owner', async () => {
+    const doc = publishedStory();
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+    const liked = publishedStory({ likes: [new Types.ObjectId(otherId)] });
+    storyModel.findOneAndUpdate.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(liked),
+    });
+    usersService.findById.mockImplementation(async (id: string) => ({
+      _id: new Types.ObjectId(id),
+      fullName: id === otherId ? 'Friend' : 'Author',
+    }));
+
+    const result = await service.likeStory(otherId, storyId);
+
+    expect(result.alreadyLiked).toBe(false);
+    expect(result.story.likedByMe).toBe(true);
+    expect(notificationsService.createNotification).toHaveBeenCalledTimes(1);
+    expect(notificationsService.createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientId: userId,
+        actorId: otherId,
+        type: NotificationType.LIKE,
+        referenceId: storyId,
+        message: 'Friend liked your story.',
+      }),
+    );
+    expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
+      [userId, otherId],
+      'story:like',
+      expect.objectContaining({ storyId, userId: otherId, liked: true }),
+    );
+  });
+
+  it('does not notify or emit when the story was already liked', async () => {
+    const doc = publishedStory({ likes: [new Types.ObjectId(otherId)] });
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+    storyModel.findOneAndUpdate.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await service.likeStory(otherId, storyId);
+
+    expect(result.alreadyLiked).toBe(true);
+    expect(result.story.likedByMe).toBe(true);
+    expect(notificationsService.createNotification).not.toHaveBeenCalled();
+    expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
+  });
+
+  it('rejects a like from someone who is not a friend', async () => {
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(publishedStory()),
+    });
+    friendsService.getFriendIds.mockResolvedValueOnce([]);
+
+    await expect(service.likeStory(otherId, storyId)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(storyModel.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(notificationsService.createNotification).not.toHaveBeenCalled();
+  });
+
+  it('rejects liking your own story', async () => {
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(publishedStory()),
+    });
+
+    await expect(service.likeStory(userId, storyId)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(storyModel.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('marks viewers who liked the story', async () => {
+    const doc = publishedStory({ likes: [new Types.ObjectId(otherId)] });
+    storyModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(doc),
+    });
+    usersService.findByIds.mockResolvedValue([
+      { _id: new Types.ObjectId(otherId), fullName: 'Friend' },
+    ]);
+
+    const result = await service.listViewers(userId, storyId);
+
+    expect(result.viewers).toEqual([
+      expect.objectContaining({ userId: otherId, liked: true }),
+    ]);
   });
 });

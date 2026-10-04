@@ -12,6 +12,11 @@ import {
   FriendRequestDocument,
   FriendRequestStatus,
 } from '../friends/schemas/friend-request.schema';
+import {
+  Story,
+  StoryDocument,
+  StoryStatus,
+} from '../stories/schemas/story.schema';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import { NotificationsGateway } from './notifications.gateway';
 import {
@@ -35,6 +40,8 @@ export class NotificationsService {
     private readonly notificationModel: Model<NotificationDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @InjectModel(Story.name)
+    private readonly storyModel: Model<StoryDocument>,
     @InjectModel(FriendRequest.name)
     private readonly friendRequestModel: Model<FriendRequestDocument>,
     @Inject(forwardRef(() => NotificationsGateway))
@@ -67,8 +74,11 @@ export class NotificationsService {
     });
 
     const dto = await this.toDto(doc);
-    this.notificationsGateway.emitNotificationNew(input.recipientId, dto);
-    return dto;
+    const payload = this.isStoryLike(dto)
+      ? { ...dto, storyAvailable: true }
+      : dto;
+    this.notificationsGateway.emitNotificationNew(input.recipientId, payload);
+    return payload;
   }
 
   /**
@@ -133,7 +143,14 @@ export class NotificationsService {
     ]);
 
     const notifications = await Promise.all(items.map((n) => this.toDto(n)));
-    return { notifications, unreadCount, total, limit: safeLimit, skip: safeSkip };
+    const withStories = await this.attachStoryAvailability(notifications);
+    return {
+      notifications: withStories,
+      unreadCount,
+      total,
+      limit: safeLimit,
+      skip: safeSkip,
+    };
   }
 
   async getUnreadCount(userId: string) {
@@ -251,6 +268,43 @@ export class NotificationsService {
         { $set: { isHandled: true, isRead: true } },
       )
       .exec();
+  }
+
+  private isStoryLike(notification: { type?: string; message?: string }) {
+    return (
+      notification.type === NotificationType.LIKE &&
+      /liked your story/i.test(notification.message || '')
+    );
+  }
+
+  private async attachStoryAvailability<T extends { type?: string; message?: string; referenceId?: string | null }>(
+    notifications: T[],
+  ) {
+    const storyIds = notifications
+      .filter((notification) => this.isStoryLike(notification) && notification.referenceId)
+      .map((notification) => notification.referenceId as string)
+      .filter((id) => Types.ObjectId.isValid(id));
+    if (!storyIds.length) return notifications;
+
+    const available = await this.storyModel
+      .find({
+        _id: { $in: storyIds.map((id) => new Types.ObjectId(id)) },
+        status: StoryStatus.PUBLISHED,
+        expiresAt: { $gt: new Date() },
+      })
+      .select('_id')
+      .lean();
+    const availableIds = new Set(available.map((story) => story._id.toString()));
+
+    return notifications.map((notification) => {
+      if (!this.isStoryLike(notification)) return notification;
+      return {
+        ...notification,
+        storyAvailable: notification.referenceId
+          ? availableIds.has(notification.referenceId)
+          : false,
+      };
+    });
   }
 
   private async toDto(notification: NotificationDocument) {
