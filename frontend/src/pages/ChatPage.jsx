@@ -5,6 +5,7 @@ import Alert from '../components/auth/Alert';
 import AppShell from '../components/layout/AppShell';
 import {
   clearChatMessages,
+  loadChatFriendDirectory,
   loadConversations,
   loadMessages,
   openConversationWithFriend,
@@ -16,6 +17,23 @@ import { getAppSocket } from '../services/socket';
 import { formatTimestamp } from '../utils/time';
 
 const TYPING_HIDE_MS = 3000;
+
+function PersonAvatar({ user, online }) {
+  const name = user?.fullName || 'User';
+  return (
+    <span
+      className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-xs font-semibold text-slate-700 ${
+        online ? 'ring-2 ring-emerald-500' : ''
+      }`}
+    >
+      {user?.profilePicture ? (
+        <img src={user.profilePicture} alt="" className="h-full w-full object-cover" />
+      ) : (
+        name.charAt(0).toUpperCase()
+      )}
+    </span>
+  );
+}
 
 function statusTicks(status) {
   if (status === 'seen') return '✓✓';
@@ -37,6 +55,9 @@ function ChatPage() {
     status,
     error,
     messagesStatus,
+    friendDirectory,
+    friendDirectoryStatus,
+    presenceByUser,
   } = useSelector((state) => state.chat);
 
   const [draft, setDraft] = useState('');
@@ -45,6 +66,7 @@ function ChatPage() {
   const typingTimer = useRef(null);
   const bottomRef = useRef(null);
   const lastAckRef = useRef(null);
+  const aliveRef = useRef(true);
 
   useEffect(() => {
     if (!accessToken) {
@@ -53,11 +75,22 @@ function ChatPage() {
     }
     dispatch(clearChatMessages());
     dispatch(loadConversations());
+    dispatch(loadChatFriendDirectory());
   }, [accessToken, dispatch, navigate]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      dispatch(setActiveConversation(null));
+      getAppSocket()?.emit('chat:active', { conversationId: null });
+    };
+  }, [dispatch]);
 
   useEffect(() => {
     if (!friendParam || !accessToken) return;
     dispatch(openConversationWithFriend(friendParam)).then((result) => {
+      if (!aliveRef.current) return;
       if (openConversationWithFriend.fulfilled.match(result)) {
         const id = result.payload.conversation?.id;
         if (id) {
@@ -73,6 +106,13 @@ function ChatPage() {
     () => conversations.find((c) => c.id === activeConversationId) || null,
     [conversations, activeConversationId],
   );
+  const friendMatches = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return [];
+    return friendDirectory.filter((person) =>
+      (person.fullName || '').toLowerCase().includes(needle),
+    );
+  }, [filter, friendDirectory]);
   const messages = messagesByConversation[activeConversationId] || [];
   const typing = typingByConversation[activeConversationId];
 
@@ -94,10 +134,7 @@ function ChatPage() {
 
   if (!accessToken) return null;
 
-  const filtered = conversations.filter((c) => {
-    const name = c.otherUser?.fullName || '';
-    return name.toLowerCase().includes(filter.toLowerCase());
-  });
+  const searching = filter.trim().length > 0;
 
   const selectConversation = (id) => {
     dispatch(setActiveConversation(id));
@@ -137,15 +174,13 @@ function ChatPage() {
     setSending(false);
     if (sendChatMessage.fulfilled.match(result)) {
       setDraft('');
-      dispatch(loadMessages({ conversationId: activeConversationId }));
-      dispatch(loadConversations());
     }
   };
 
   const onImage = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || !activeConversationId) return;
+    if (!file || !activeConversationId || sending) return;
     setSending(true);
     const uploaded = await dispatch(uploadChatImage(file));
     if (uploadChatImage.rejected.match(uploaded)) {
@@ -160,30 +195,60 @@ function ChatPage() {
       }),
     );
     setSending(false);
-    dispatch(loadMessages({ conversationId: activeConversationId }));
-    dispatch(loadConversations());
+  };
+
+  const openFriend = async (friendId) => {
+    const result = await dispatch(openConversationWithFriend(friendId));
+    if (!aliveRef.current || !openConversationWithFriend.fulfilled.match(result)) return;
+    const id = result.payload.conversation?.id;
+    if (!id) return;
+    setFilter('');
+    dispatch(setActiveConversation(id));
+    getAppSocket()?.emit('chat:active', { conversationId: id });
+    dispatch(loadMessages({ conversationId: id }));
   };
 
   return (
     <AppShell title="Messages">
       <Alert type="error" message={error} />
 
-      <div className="grid gap-4 md:grid-cols-[240px_1fr]">
-        <aside className="rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200">
+      <div className="grid h-[70vh] min-h-[28rem] grid-rows-2 gap-4 md:grid-cols-[240px_minmax(0,1fr)] md:grid-rows-1">
+        <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200">
           <input
-            className="mb-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="mb-3 w-full shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
             placeholder="Search chats"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          {status === 'loading' ? (
+          {status === 'loading' && conversations.length === 0 ? (
             <p className="text-sm text-slate-500">Loading…</p>
           ) : null}
-          {status !== 'loading' && filtered.length === 0 ? (
+          {!searching && status !== 'loading' && conversations.length === 0 ? (
             <p className="text-sm text-slate-500">No conversations yet.</p>
           ) : null}
-          <ul className="max-h-[60vh] space-y-1 overflow-y-auto">
-            {filtered.map((c) => (
+          {searching && friendDirectoryStatus !== 'loading' && friendMatches.length === 0 ? (
+            <p className="text-sm text-slate-500">No friends match.</p>
+          ) : null}
+          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+            {searching
+              ? friendMatches.map((person) => (
+                  <li key={person.id}>
+                    <button
+                      type="button"
+                      onClick={() => openFriend(person.id)}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100"
+                    >
+                      <PersonAvatar
+                        user={person}
+                        online={presenceByUser[person.id] === 'online'}
+                      />
+                      <span className="min-w-0 truncate font-medium text-slate-900">
+                        {person.fullName || 'User'}
+                      </span>
+                    </button>
+                  </li>
+                ))
+              : conversations.map((c) => (
               <li key={c.id}>
                 <button
                   type="button"
@@ -194,57 +259,71 @@ function ChatPage() {
                       : 'hover:bg-slate-100'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">
-                      {c.otherUser?.fullName || 'User'}
+                  <div className="flex items-center gap-2">
+                    <PersonAvatar user={c.otherUser} online={c.otherOnline} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium">
+                          {c.otherUser?.fullName || 'User'}
+                        </span>
+                        {c.lastMessage?.createdAt ? (
+                          <span
+                            className={`shrink-0 text-[10px] ${
+                              c.id === activeConversationId
+                                ? 'text-white/70'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {formatTimestamp(c.lastMessage.createdAt)}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span
+                        className={`mt-0.5 block truncate text-xs ${
+                          c.id === activeConversationId
+                            ? 'text-white/70'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {c.lastMessage?.content ||
+                          (c.lastMessage?.imageUrl ? 'Image' : 'No messages')}
+                      </span>
                     </span>
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        c.otherOnline ? 'bg-emerald-400' : 'bg-slate-400'
-                      }`}
-                    />
+                    {c.unreadCount > 0 ? (
+                      <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-semibold text-white">
+                        {c.unreadCount}
+                      </span>
+                    ) : null}
                   </div>
-                  <p
-                    className={`mt-0.5 truncate text-xs ${
-                      c.id === activeConversationId
-                        ? 'text-white/70'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    {c.lastMessage?.content ||
-                      (c.lastMessage?.imageUrl ? 'Image' : 'No messages')}
-                  </p>
-                  {c.unreadCount > 0 ? (
-                    <span className="mt-1 inline-block rounded-full bg-rose-500 px-2 text-[10px] text-white">
-                      {c.unreadCount}
-                    </span>
-                  ) : null}
                 </button>
               </li>
             ))}
           </ul>
         </aside>
 
-        <section className="flex min-h-[420px] flex-col rounded-2xl bg-white/90 ring-1 ring-slate-200">
+        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
           {!active ? (
             <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
               Select a friend conversation to start chatting.
             </div>
           ) : (
             <>
-              <header className="border-b border-slate-100 px-4 py-3">
-                <p className="font-semibold text-slate-900">
-                  {active.otherUser?.fullName || 'User'}
-                </p>
-                <p className="text-xs text-slate-500">
-                  {active.otherOnline ? 'Online' : 'Offline'}
-                  {typing?.userId && typing.userId !== user?.id
-                    ? ' · Typing…'
-                    : ''}
-                </p>
+              <header className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-4 py-3">
+                <PersonAvatar user={active.otherUser} online={active.otherOnline} />
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {active.otherUser?.fullName || 'User'}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {active.otherOnline ? 'Online' : 'Offline'}
+                    {typing?.userId && typing.userId !== user?.id
+                      ? ' · Typing…'
+                      : ''}
+                  </p>
+                </div>
               </header>
 
-              <div className="flex-1 space-y-2 overflow-y-auto px-4 py-3">
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
                 {messagesStatus === 'loading' && messages.length === 0 ? (
                   <p className="text-sm text-slate-500">Loading messages…</p>
                 ) : null}
@@ -286,7 +365,7 @@ function ChatPage() {
               </div>
 
               <form
-                className="flex items-center gap-2 border-t border-slate-100 p-3"
+                className="flex shrink-0 items-center gap-2 border-t border-slate-100 p-3"
                 onSubmit={onSend}
               >
                 <label className="cursor-pointer rounded-lg border px-3 py-2 text-xs">

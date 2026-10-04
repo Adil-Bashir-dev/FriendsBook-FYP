@@ -6,21 +6,33 @@ const SOCKET_URL =
   'http://localhost:3000';
 
 let socket = null;
+let activeToken = null;
+const handlersRef = {};
+
+function useHandlers(handlers = {}) {
+  Object.keys(handlersRef).forEach((key) => {
+    delete handlersRef[key];
+  });
+  Object.assign(handlersRef, handlers);
+}
 
 export function connectAppSocket(accessToken, handlers = {}) {
+  useHandlers(handlers);
   if (!accessToken) {
     disconnectAppSocket();
     return null;
   }
 
-  if (socket?.connected) {
+  if (socket && activeToken === accessToken) {
     return socket;
   }
 
   if (socket) {
+    socket.removeAllListeners();
     socket.disconnect();
     socket = null;
   }
+  activeToken = accessToken;
 
   socket = io(SOCKET_URL, {
     auth: { token: accessToken },
@@ -32,43 +44,46 @@ export function connectAppSocket(accessToken, handlers = {}) {
   });
 
   socket.on('notification:new', (payload) => {
-    handlers.onNotificationNew?.(payload);
+    handlersRef.onNotificationNew?.(payload);
   });
   socket.on('notification:handled', (payload) => {
-    handlers.onNotificationHandled?.(payload);
+    handlersRef.onNotificationHandled?.(payload);
   });
   socket.on('feed:new_post', (payload) => {
-    handlers.onFeedNew?.(payload);
+    handlersRef.onFeedNew?.(payload);
   });
   socket.on('reaction:update', (payload) => {
-    handlers.onReactionUpdate?.(payload);
+    handlersRef.onReactionUpdate?.(payload);
   });
   socket.on('story:new', (payload) => {
-    handlers.onStoryNew?.(payload);
+    handlersRef.onStoryNew?.(payload);
   });
   socket.on('story:view', (payload) => {
-    handlers.onStoryView?.(payload);
+    handlersRef.onStoryView?.(payload);
   });
   socket.on('story:like', (payload) => {
-    handlers.onStoryLike?.(payload);
+    handlersRef.onStoryLike?.(payload);
   });
   socket.on('story:deleted', (payload) => {
-    handlers.onStoryDeleted?.(payload);
+    handlersRef.onStoryDeleted?.(payload);
   });
   socket.on('chat:message', (payload) => {
-    handlers.onChatMessage?.(payload);
+    handlersRef.onChatMessage?.(payload);
   });
   socket.on('chat:status', (payload) => {
-    handlers.onChatStatus?.(payload);
+    handlersRef.onChatStatus?.(payload);
   });
   socket.on('chat:typing', (payload) => {
-    handlers.onChatTyping?.(payload);
+    handlersRef.onChatTyping?.(payload);
   });
   socket.on('presence:update', (payload) => {
-    handlers.onPresenceUpdate?.(payload);
+    handlersRef.onPresenceUpdate?.(payload);
+  });
+  socket.on('presence:snapshot', (payload) => {
+    handlersRef.onPresenceSnapshot?.(payload);
   });
   socket.on('connect', () => {
-    handlers.onSocketConnect?.(socket);
+    handlersRef.onSocketConnect?.(socket);
   });
 
   return socket;
@@ -84,6 +99,7 @@ export function connectNotificationsSocket(accessToken, onNotificationNew) {
 }
 
 export function disconnectAppSocket() {
+  activeToken = null;
   if (socket) {
     socket.removeAllListeners();
     socket.disconnect();

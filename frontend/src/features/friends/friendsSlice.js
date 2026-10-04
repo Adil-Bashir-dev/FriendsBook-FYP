@@ -6,6 +6,7 @@ const initialState = {
   incoming: [],
   outgoing: [],
   searchResults: [],
+  searchQuery: '',
   selectedProfile: null,
   followers: [],
   following: [],
@@ -158,6 +159,10 @@ const friendsSlice = createSlice({
       state.error = null;
       state.info = null;
     },
+    clearSearchResults(state) {
+      state.searchResults = [];
+      state.searchQuery = '';
+    },
   },
   extraReducers: (builder) => {
     const pending = (state) => {
@@ -170,12 +175,20 @@ const friendsSlice = createSlice({
     };
 
     builder
-      .addCase(searchUsers.pending, pending)
+      .addCase(searchUsers.pending, (state, action) => {
+        state.status = 'loading';
+        state.error = null;
+        state.searchQuery = action.meta.arg;
+      })
       .addCase(searchUsers.fulfilled, (state, action) => {
+        if (action.meta.arg !== state.searchQuery) return;
         state.status = 'succeeded';
         state.searchResults = action.payload.users || [];
       })
-      .addCase(searchUsers.rejected, rejected)
+      .addCase(searchUsers.rejected, (state, action) => {
+        if (action.meta.arg !== state.searchQuery) return;
+        rejected(state, action);
+      })
       .addCase(loadFriends.fulfilled, (state, action) => {
         state.friends = action.payload.friends || [];
       })
@@ -233,5 +246,5 @@ const friendsSlice = createSlice({
   },
 });
 
-export const { clearFriendsMessages } = friendsSlice.actions;
+export const { clearFriendsMessages, clearSearchResults } = friendsSlice.actions;
 export default friendsSlice.reducer;

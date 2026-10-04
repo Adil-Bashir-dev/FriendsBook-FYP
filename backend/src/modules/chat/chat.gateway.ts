@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
+  OnGatewayDisconnect,
   SubscribeMessage,
   WebSocketGateway,
 } from '@nestjs/websockets';
@@ -19,13 +20,19 @@ import { ChatService } from './chat.service';
     credentials: true,
   },
 })
-export class ChatGateway {
+export class ChatGateway implements OnGatewayDisconnect {
   private readonly logger = new Logger(ChatGateway.name);
 
   constructor(
     private readonly chatService: ChatService,
     private readonly notificationsGateway: NotificationsGateway,
   ) {}
+
+  handleDisconnect(client: Socket) {
+    const userId = this.userId(client);
+    if (!userId) return;
+    this.chatService.clearActiveConversationForSocket(userId, client.id);
+  }
 
   private userId(client: Socket): string | null {
     const id = client.data?.userId as string | undefined;
@@ -126,6 +133,7 @@ export class ChatGateway {
     this.chatService.setActiveConversation(
       userId,
       body?.conversationId || null,
+      client.id,
     );
     return { ok: true };
   }

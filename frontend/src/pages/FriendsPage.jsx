@@ -7,6 +7,7 @@ import {
   acceptFriendRequest,
   cancelFriendRequest,
   clearFriendsMessages,
+  clearSearchResults,
   loadFriends,
   loadRequests,
   rejectFriendRequest,
@@ -48,12 +49,28 @@ function FriendsPage() {
     [outgoing, myId],
   );
 
-  const onSearch = async (event) => {
-    event.preventDefault();
-    dispatch(clearFriendsMessages());
-    if (query.trim()) {
-      dispatch(searchUsers(query.trim()));
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      dispatch(clearSearchResults());
+      return undefined;
     }
+    const timer = window.setTimeout(() => {
+      dispatch(clearFriendsMessages());
+      dispatch(searchUsers(trimmed));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query, dispatch]);
+
+  const onSearch = (event) => {
+    event.preventDefault();
+    const trimmed = query.trim();
+    dispatch(clearFriendsMessages());
+    if (!trimmed) {
+      dispatch(clearSearchResults());
+      return;
+    }
+    dispatch(searchUsers(trimmed));
   };
 
   const refreshLists = () => {

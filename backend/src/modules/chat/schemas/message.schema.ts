@@ -18,7 +18,7 @@ export class Message {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
   senderId!: Types.ObjectId;
 
-  @Prop({ required: true, default: '', maxlength: CHAT_TEXT_MAX_LENGTH })
+  @Prop({ required: false, default: '', maxlength: CHAT_TEXT_MAX_LENGTH })
   content!: string;
 
   @Prop({ required: false })

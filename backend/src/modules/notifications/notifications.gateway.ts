@@ -68,12 +68,17 @@ export class NotificationsGateway
       const wasOffline = existing.size === 0;
       existing.add(client.id);
       this.socketsByUser.set(userId, existing);
-      void client.join(this.userRoom(userId));
+      await client.join(this.userRoom(userId));
 
-      // D4=A: presence to friends when user comes online
+      const friendIds = await this.friendsService.getFriendIds(userId);
       if (wasOffline) {
-        await this.emitPresence(userId, 'online');
+        this.emitToUsers(friendIds, 'presence:update', {
+          userId,
+          status: 'online',
+        });
       }
+      const onlineUserIds = friendIds.filter((id) => this.isUserOnline(id));
+      client.emit('presence:snapshot', { onlineUserIds });
     } catch {
       this.logger.debug(`Socket auth failed for ${client.id}`);
       client.disconnect(true);

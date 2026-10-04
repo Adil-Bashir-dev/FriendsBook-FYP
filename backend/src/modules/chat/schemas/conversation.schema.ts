@@ -18,9 +18,16 @@ export class ConversationParticipantState {
 
 @Schema({ timestamps: { createdAt: true, updatedAt: true } })
 export class Conversation {
-  /** Exactly two participants for 1:1 chat (D1=A). Stored sorted for uniqueness. */
+  /** Exactly two participants for 1:1 chat (D1=A). Stored sorted. */
   @Prop({ type: [{ type: Types.ObjectId, ref: 'User' }], required: true })
   participants!: Types.ObjectId[];
+
+  /**
+   * Sorted "userA:userB" key. A unique index on the participants array itself
+   * is multikey and would allow each user to appear in only one conversation.
+   */
+  @Prop({ type: String, required: false })
+  pairKey?: string;
 
   @Prop({ type: Types.ObjectId, ref: 'Message', required: false })
   lastMessageId?: Types.ObjectId;
@@ -35,7 +42,8 @@ export class Conversation {
 export const ConversationSchema = SchemaFactory.createForClass(Conversation);
 
 ConversationSchema.index(
-  { participants: 1 },
-  { unique: true, name: 'conversation_participants_unique' },
+  { pairKey: 1 },
+  { unique: true, sparse: true, name: 'conversation_pair_key_unique' },
 );
+ConversationSchema.index({ participants: 1 });
 ConversationSchema.index({ updatedAt: -1 });

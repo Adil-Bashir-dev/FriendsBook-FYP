@@ -148,6 +148,8 @@ export const feedApi = {
 export const chatApi = {
   listConversations: (accessToken) =>
     request('/conversations', { accessToken }),
+  searchFriends: (q, accessToken) =>
+    request(`/conversations/friends?q=${encodeURIComponent(q)}`, { accessToken }),
   getOrCreateConversation: (friendId, accessToken) =>
     request('/conversations', {
       method: 'POST',

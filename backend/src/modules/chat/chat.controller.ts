@@ -26,6 +26,14 @@ export class ChatController {
     return this.chatService.listConversations(req.user.userId);
   }
 
+  @Get('friends')
+  searchFriends(
+    @Req() req: { user: { userId: string } },
+    @Query('q') q?: string,
+  ) {
+    return this.chatService.searchFriends(req.user.userId, q || '');
+  }
+
   @Post('media')
   @UseInterceptors(
     FileInterceptor('image', {

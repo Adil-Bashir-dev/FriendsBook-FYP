@@ -7,8 +7,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
+import { ModerationService } from '../moderation/moderation.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
-import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { ChatService } from './chat.service';
 import { Conversation } from './schemas/conversation.schema';
@@ -38,8 +38,11 @@ describe('ChatService', () => {
     isUserOnline: jest.Mock;
     emitToUsers: jest.Mock;
   };
-  let notificationsService: { createNotification: jest.Mock };
-  let usersService: { findById: jest.Mock; toPublicUser: jest.Mock };
+  let usersService: {
+    findById: jest.Mock;
+    findByIds: jest.Mock;
+    toPublicUser: jest.Mock;
+  };
 
   beforeEach(async () => {
     conversationModel = {
@@ -63,14 +66,12 @@ describe('ChatService', () => {
       isUserOnline: jest.fn().mockReturnValue(true),
       emitToUsers: jest.fn(),
     };
-    notificationsService = {
-      createNotification: jest.fn().mockResolvedValue({}),
-    };
     usersService = {
       findById: jest.fn().mockResolvedValue({
         _id: new Types.ObjectId(userA),
         fullName: 'Alice',
       }),
+      findByIds: jest.fn().mockResolvedValue([]),
       toPublicUser: jest.fn().mockImplementation((u) => ({
         id: u._id.toString(),
         fullName: u.fullName,
@@ -85,7 +86,12 @@ describe('ChatService', () => {
         { provide: FriendsService, useValue: friendsService },
         { provide: UsersService, useValue: usersService },
         { provide: MediaService, useValue: { saveUploads: jest.fn() } },
-        { provide: NotificationsService, useValue: notificationsService },
+        {
+          provide: ModerationService,
+          useValue: {
+            evaluateForPublish: jest.fn().mockResolvedValue({ outcome: 'PUBLISH' }),
+          },
+        },
         { provide: NotificationsGateway, useValue: notificationsGateway },
       ],
     }).compile();
@@ -160,7 +166,11 @@ describe('ChatService', () => {
       'chat:message',
       expect.any(Object),
     );
-    expect(notificationsService.createNotification).toHaveBeenCalled();
+    expect(notificationsGateway.emitToUsers).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'notification:new',
+      expect.anything(),
+    );
   });
 
   it('skips MESSAGE notification when recipient is viewing conversation (D9=B)', async () => {
@@ -199,7 +209,38 @@ describe('ChatService', () => {
       recipientId: userB,
       content: 'hi',
     });
-    expect(notificationsService.createNotification).not.toHaveBeenCalled();
+    expect(
+      convo.participantStates.find((state) => state.userId.toString() === userB)
+        ?.unreadCount,
+    ).toBe(0);
+
+    service.clearActiveConversationForSocket(userB, 'sock-1');
+    service.setActiveConversation(userB, convoId.toString(), 'sock-1');
+    service.clearActiveConversationForSocket(userB, 'sock-1');
+    await service.sendMessage({
+      senderId: userA,
+      recipientId: userB,
+      content: 'hi',
+    });
+    expect(
+      convo.participantStates.find((state) => state.userId.toString() === userB)
+        ?.unreadCount,
+    ).toBe(1);
+  });
+
+  it('searches only friends and matches each typed letter', async () => {
+    usersService.findByIds.mockResolvedValue([
+      { _id: new Types.ObjectId(userB), fullName: 'Sarda' },
+      { _id: new Types.ObjectId(userC), fullName: 'sara' },
+    ]);
+
+    const letter = await service.searchFriends(userA, 's');
+    expect(letter.users.map((user) => user.fullName)).toEqual(['Sarda', 'sara']);
+    expect(friendsService.getFriendIds).toHaveBeenCalledWith(userA);
+    expect(usersService.findByIds).toHaveBeenCalledWith([userB]);
+
+    const narrower = await service.searchFriends(userA, 'sard');
+    expect(narrower.users.map((user) => user.fullName)).toEqual(['Sarda']);
   });
 
   it('rejects getOrCreate for non-friends', async () => {
