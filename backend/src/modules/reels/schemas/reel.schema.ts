@@ -24,6 +24,9 @@ export class Reel {
   likes!: Types.ObjectId[];
 
   @Prop({ required: true, default: 0 })
+  commentCount!: number;
+
+  @Prop({ required: true, default: 0 })
   views!: number;
 
   @Prop({ required: true, default: false, index: true })

@@ -36,6 +36,11 @@ export class FeedController {
         createdAt: reel.createdAt,
         reel,
       })),
+      ...(postsResult.shares ?? []).map((share) => ({
+        itemType: 'share' as const,
+        createdAt: share.createdAt,
+        share,
+      })),
     ].sort((a, b) => {
       const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
       const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 function CTASection({ isAuthenticated }) {
   return (
     <section className="px-4 pb-16 sm:px-6 sm:pb-20 lg:px-8">
-      <div className="mx-auto max-w-6xl overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#0b1b3a] via-[#1e3a8a] to-[#4c1d95] px-6 py-12 text-center shadow-2xl shadow-indigo-900/20 sm:px-10 sm:py-14">
+      <div className="mx-auto max-w-6xl overflow-hidden rounded-[2rem] bg-gradient-to-br from-[#12081f] via-[#6d28d9] to-[#0891b2] px-6 py-12 text-center shadow-2xl shadow-indigo-900/20 sm:px-10 sm:py-14">
         <h2 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
           Start connecting today.
         </h2>

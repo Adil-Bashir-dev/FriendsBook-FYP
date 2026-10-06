@@ -9,6 +9,7 @@ import {
   setViewerIndex,
   viewStory,
 } from '../../features/stories/storiesSlice';
+import ConfirmDialog from '../ConfirmDialog';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
@@ -39,6 +40,7 @@ function StoryViewer() {
   const [muted, setMuted] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirm, setConfirm] = useState(null);
   const [viewersOpen, setViewersOpen] = useState(false);
   const [likeError, setLikeError] = useState('');
   const timerRef = useRef(null);
@@ -160,12 +162,17 @@ function StoryViewer() {
     event.stopPropagation();
     setMenuOpen(false);
     if (!current?.id || deleteStatus === 'loading') return;
-    if (!window.confirm('Delete this story?')) return;
-    setDeleteError('');
-    const result = await dispatch(deleteStory(current.id));
-    if (deleteStory.rejected.match(result)) {
-      setDeleteError(result.payload || 'Failed to delete story');
-    }
+    const storyId = current.id;
+    setConfirm({
+      message: 'Delete this story?',
+      action: async () => {
+        setDeleteError('');
+        const result = await dispatch(deleteStory(storyId));
+        if (deleteStory.rejected.match(result)) {
+          setDeleteError(result.payload || 'Failed to delete story');
+        }
+      },
+    });
   };
   const toggleMute = (event) => {
     event.stopPropagation();
@@ -221,7 +228,7 @@ function StoryViewer() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-3">
-      <div className="relative h-[min(90vh,720px)] w-full max-w-md overflow-hidden rounded-2xl bg-slate-950 text-white shadow-xl">
+      <div className="story-stage relative h-[min(90vh,720px)] w-full max-w-md overflow-hidden rounded-2xl bg-slate-950 text-white shadow-xl">
         <div className="absolute inset-x-0 top-0 z-20 flex gap-1 px-3 pt-3">
           {stories.map((s, i) => (
             <div key={s.id} className="h-1 flex-1 overflow-hidden rounded bg-white/25">
@@ -405,8 +412,16 @@ function StoryViewer() {
                             key={`${v.userId}-${v.viewedAt}`}
                             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5"
                           >
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 text-[11px] font-semibold text-white">
-                              {nameInitials(name)}
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/15 text-[11px] font-semibold text-white">
+                              {v.user?.profilePicture ? (
+                                <img
+                                  src={v.user.profilePicture}
+                                  alt=""
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                nameInitials(name)
+                              )}
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium text-white">
@@ -447,6 +462,15 @@ function StoryViewer() {
           </div>
         ) : null}
       </div>
+      <ConfirmDialog
+        message={confirm?.message}
+        onCancel={() => setConfirm(null)}
+        onOk={() => {
+          const action = confirm?.action;
+          setConfirm(null);
+          action?.();
+        }}
+      />
     </div>
   );
 }

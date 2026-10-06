@@ -7,6 +7,7 @@ import GoogleCallbackPage from './pages/GoogleCallbackPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import MarketplacePage from './pages/MarketplacePage';
+import NotificationsPage from './pages/NotificationsPage';
 import PrivacyPage from './pages/PrivacyPage';
 import RegisterPage from './pages/RegisterPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -31,6 +32,7 @@ function App() {
         <Route path="/friends" element={<FriendsPage />} />
         <Route path="/messages" element={<ChatPage />} />
         <Route path="/marketplace" element={<MarketplacePage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/users/:id" element={<UserProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

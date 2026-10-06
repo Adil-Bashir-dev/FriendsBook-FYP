@@ -26,7 +26,7 @@ function CommunitySection() {
                 <div
                   className="mx-auto flex h-12 w-12 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 ring-indigo-200"
                   style={{
-                    background: ['#2563eb', '#4f46e5', '#7c3aed'][index],
+                    background: ['#7c3aed', '#d946ef', '#0891b2'][index],
                   }}
                 >
                   {label.slice(0, 1)}
@@ -54,7 +54,7 @@ function CommunitySection() {
             </div>
           </div>
 
-          <div className="fb-float-delay absolute bottom-8 left-5 w-52 rounded-2xl border border-slate-200 bg-[var(--fb-navy)] p-3 text-white shadow-lg">
+          <div className="fb-float-delay absolute bottom-8 left-5 w-52 rounded-2xl border border-slate-200 bg-[var(--fb-accent)] p-3 text-white shadow-lg">
             <p className="text-[10px] uppercase tracking-wide text-blue-200">
               Chat
             </p>
@@ -78,13 +78,13 @@ function CommunitySection() {
           >
             <path
               d="M90 90C160 120 210 70 280 110C340 145 380 100 430 140"
-              stroke="#94a3b8"
+              stroke="#c4b5fd"
               strokeWidth="1.25"
               strokeDasharray="5 7"
             />
             <path
               d="M70 250C140 210 200 280 290 240C350 210 390 260 450 230"
-              stroke="#a5b4fc"
+              stroke="#67e8f9"
               strokeWidth="1.25"
               strokeDasharray="5 7"
             />

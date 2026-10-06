@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { friendsApi } from '../../services/api';
+import { withUpdatedUser } from '../../utils/patchUser';
 
 const initialState = {
   friends: [],
@@ -10,6 +11,9 @@ const initialState = {
   selectedProfile: null,
   followers: [],
   following: [],
+  profileFriends: [],
+  profileFriendsUserId: null,
+  countsByUser: {},
   status: 'idle',
   error: null,
   info: null,
@@ -85,6 +89,17 @@ export const rejectFriendRequest = createAsyncThunk(
   },
 );
 
+export const unfriendUser = createAsyncThunk(
+  'friends/unfriend',
+  async (userId, { getState, rejectWithValue }) => {
+    try {
+      return await friendsApi.unfriend(userId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
 export const cancelFriendRequest = createAsyncThunk(
   'friends/cancel',
   async (requestId, { getState, rejectWithValue }) => {
@@ -140,6 +155,19 @@ export const loadFollowers = createAsyncThunk(
   },
 );
 
+export const loadProfileFriends = createAsyncThunk(
+  'friends/loadProfileFriends',
+  async (userId, { getState, rejectWithValue }) => {
+    try {
+      const { accessToken } = getState().auth;
+      const data = await friendsApi.listUserFriends(userId, accessToken);
+      return { userId, friends: data.friends || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
 export const loadFollowing = createAsyncThunk(
   'friends/following',
   async (userId, { getState, rejectWithValue }) => {
@@ -162,6 +190,49 @@ const friendsSlice = createSlice({
     clearSearchResults(state) {
       state.searchResults = [];
       state.searchQuery = '';
+    },
+    userProfileUpdated(state, action) {
+      const user = action.payload?.user;
+      if (!user?.id) return;
+      const patch = (person) => withUpdatedUser(person, user);
+      state.friends = state.friends.map(patch);
+      state.followers = state.followers.map(patch);
+      state.following = state.following.map(patch);
+      state.profileFriends = state.profileFriends.map(patch);
+      state.searchResults = state.searchResults.map(patch);
+      state.incoming = state.incoming.map((request) => ({
+        ...request,
+        sender: patch(request.sender),
+        receiver: patch(request.receiver),
+      }));
+      state.outgoing = state.outgoing.map((request) => ({
+        ...request,
+        sender: patch(request.sender),
+        receiver: patch(request.receiver),
+      }));
+      if (state.selectedProfile?.user) {
+        state.selectedProfile.user = patch(state.selectedProfile.user);
+      }
+    },
+    socialCountsUpdated(state, action) {
+      const { userId, friendCount, followerCount, followingCount } =
+        action.payload || {};
+      if (!userId) return;
+      state.countsByUser[userId] = {
+        friendCount,
+        followerCount,
+        followingCount,
+      };
+    },
+    friendRemoved(state, action) {
+      const otherId = String(action.payload || '');
+      state.friends = state.friends.filter((friend) => friend.id !== otherId);
+      const profile = state.selectedProfile;
+      if (profile?.user?.id === otherId && profile.relationship) {
+        profile.relationship.isFriend = false;
+        profile.relationship.pendingOutgoing = null;
+        profile.relationship.pendingIncoming = null;
+      }
     },
   },
   extraReducers: (builder) => {
@@ -216,6 +287,16 @@ const friendsSlice = createSlice({
         state.incoming = state.incoming.filter((request) => request.id !== id);
         state.outgoing = state.outgoing.filter((request) => request.id !== id);
       })
+      .addCase(unfriendUser.fulfilled, (state, action) => {
+        state.info = action.payload.message;
+        const otherId = action.payload.otherUserId;
+        state.friends = state.friends.filter((friend) => friend.id !== otherId);
+        const profile = state.selectedProfile;
+        if (profile?.user?.id === otherId && profile.relationship) {
+          profile.relationship.isFriend = false;
+        }
+      })
+      .addCase(unfriendUser.rejected, rejected)
       .addCase(cancelFriendRequest.fulfilled, (state, action) => {
         state.info = action.payload.message;
         const id = action.meta.arg;
@@ -239,12 +320,36 @@ const friendsSlice = createSlice({
       })
       .addCase(loadFollowers.fulfilled, (state, action) => {
         state.followers = action.payload.followers || [];
+        const userId = action.meta.arg;
+        state.countsByUser[userId] = {
+          ...(state.countsByUser[userId] || {}),
+          followerCount: state.followers.length,
+        };
       })
       .addCase(loadFollowing.fulfilled, (state, action) => {
         state.following = action.payload.following || [];
+        const userId = action.meta.arg;
+        state.countsByUser[userId] = {
+          ...(state.countsByUser[userId] || {}),
+          followingCount: state.following.length,
+        };
+      })
+      .addCase(loadProfileFriends.fulfilled, (state, action) => {
+        state.profileFriends = action.payload.friends || [];
+        state.profileFriendsUserId = action.payload.userId;
+        state.countsByUser[action.payload.userId] = {
+          ...(state.countsByUser[action.payload.userId] || {}),
+          friendCount: state.profileFriends.length,
+        };
       });
   },
 });
 
-export const { clearFriendsMessages, clearSearchResults } = friendsSlice.actions;
+export const {
+  clearFriendsMessages,
+  clearSearchResults,
+  friendRemoved,
+  userProfileUpdated: friendsUserUpdated,
+  socialCountsUpdated,
+} = friendsSlice.actions;
 export default friendsSlice.reducer;

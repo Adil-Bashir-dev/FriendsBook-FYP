@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
+import ConfirmDialog from '../components/ConfirmDialog';
 import AppShell from '../components/layout/AppShell';
+import { nameInitials } from '../utils/nameInitials';
 import {
   acceptFriendRequest,
   cancelFriendRequest,
@@ -12,6 +14,7 @@ import {
   loadRequests,
   rejectFriendRequest,
   searchUsers,
+  unfriendUser,
 } from '../features/friends/friendsSlice';
 
 function FriendsPage() {
@@ -21,6 +24,7 @@ function FriendsPage() {
   const { friends, incoming, outgoing, searchResults, error, info, status } =
     useSelector((state) => state.friends);
   const [query, setQuery] = useState('');
+  const [confirm, setConfirm] = useState(null);
 
   useEffect(() => {
     if (!accessToken) {
@@ -98,7 +102,7 @@ function FriendsPage() {
             type="submit"
             className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"
           >
-            {status === 'loading' ? 'Searching…' : 'Search'}
+            {status === 'loading' ? 'Searching…' : 'Find People'}
           </button>
         </form>
         <ul className="mt-4 space-y-2">
@@ -203,23 +207,62 @@ function FriendsPage() {
             friends.map((f) => (
               <li
                 key={f.id}
-                className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2"
+                className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 transition hover:bg-slate-100 hover:shadow-md"
               >
-                <div>
-                  <p className="font-medium text-slate-900">{f.fullName}</p>
-                  <p className="text-xs text-slate-500">{f.email}</p>
+                <div className="flex min-w-0 items-center gap-3">
+                  {f.profilePicture ? (
+                    <img
+                      src={f.profilePicture}
+                      alt=""
+                      className="h-9 w-9 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+                      {nameInitials(f.fullName)}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-medium text-slate-900">{f.fullName}</p>
+                    <p className="text-xs text-slate-500">{f.email}</p>
+                  </div>
                 </div>
-                <Link
-                  to={`/users/${f.id}`}
-                  className="text-sm font-medium text-slate-800 underline"
-                >
-                  Profile
-                </Link>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-slate-800"
+                    onClick={() =>
+                      setConfirm({
+                        message: `Unfriend ${f.fullName}?`,
+                        action: async () => {
+                          await dispatch(unfriendUser(f.id));
+                          refreshLists();
+                        },
+                      })
+                    }
+                  >
+                    Unfriend
+                  </button>
+                  <Link
+                    to={`/users/${f.id}`}
+                    className="text-sm font-medium text-slate-800 underline"
+                  >
+                    Profile
+                  </Link>
+                </div>
               </li>
             ))
           )}
         </ul>
       </section>
+      <ConfirmDialog
+        message={confirm?.message}
+        onCancel={() => setConfirm(null)}
+        onOk={() => {
+          const action = confirm?.action;
+          setConfirm(null);
+          action?.();
+        }}
+      />
     </AppShell>
   );
 }

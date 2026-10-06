@@ -55,6 +55,21 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('reaction:update', (payload) => {
     handlersRef.onReactionUpdate?.(payload);
   });
+  socket.on('feed:post_deleted', (payload) => {
+    handlersRef.onFeedPostDeleted?.(payload);
+  });
+  socket.on('feed:comment', (payload) => {
+    handlersRef.onFeedComment?.(payload);
+  });
+  socket.on('reel:engagement', (payload) => {
+    handlersRef.onReelEngagement?.(payload);
+  });
+  socket.on('reel:comment', (payload) => {
+    handlersRef.onReelComment?.(payload);
+  });
+  socket.on('reel:deleted', (payload) => {
+    handlersRef.onReelDeleted?.(payload);
+  });
   socket.on('story:new', (payload) => {
     handlersRef.onStoryNew?.(payload);
   });
@@ -66,6 +81,15 @@ export function connectAppSocket(accessToken, handlers = {}) {
   });
   socket.on('story:deleted', (payload) => {
     handlersRef.onStoryDeleted?.(payload);
+  });
+  socket.on('friend:removed', (payload) => {
+    handlersRef.onFriendRemoved?.(payload);
+  });
+  socket.on('user:updated', (payload) => {
+    handlersRef.onUserUpdated?.(payload);
+  });
+  socket.on('social:updated', (payload) => {
+    handlersRef.onSocialUpdated?.(payload);
   });
   socket.on('chat:message', (payload) => {
     handlersRef.onChatMessage?.(payload);

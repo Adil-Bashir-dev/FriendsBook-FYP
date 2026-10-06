@@ -9,7 +9,9 @@ import { Model, Types } from 'mongoose';
 import {
   POST_MAX_IMAGES,
   POST_TEXT_MAX_LENGTH,
-  VIDEO_MAX_DURATION_SECONDS,
+  POST_VIDEO_MAX_BYTES,
+  POST_VIDEO_MAX_DURATION_SECONDS,
+  STORY_TEXT_BACKGROUND_COLORS,
 } from '../../common/constants/content.constants';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
@@ -17,24 +19,24 @@ import { ModerationService } from '../moderation/moderation.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
+import { readMp4DurationSeconds } from '../stories/mp4-duration';
 import { UsersService } from '../users/users.service';
 import { Comment, CommentDocument } from './schemas/comment.schema';
+import { PostShare, PostShareDocument } from './schemas/post-share.schema';
 import {
   Post,
   PostDocument,
   PostMediaType,
   PostStatus,
 } from './schemas/post.schema';
-import { Report, ReportDocument } from './schemas/report.schema';
-
 @Injectable()
 export class PostsService {
   constructor(
     @InjectModel(Post.name) private readonly postModel: Model<PostDocument>,
+    @InjectModel(PostShare.name)
+    private readonly shareModel: Model<PostShareDocument>,
     @InjectModel(Comment.name)
     private readonly commentModel: Model<CommentDocument>,
-    @InjectModel(Report.name)
-    private readonly reportModel: Model<ReportDocument>,
     private readonly usersService: UsersService,
     private readonly friendsService: FriendsService,
     private readonly mediaService: MediaService,
@@ -48,6 +50,7 @@ export class PostsService {
     content: string,
     files: Express.Multer.File[],
     durationSeconds?: number,
+    backgroundColor?: string,
   ) {
     const text = (content || '').trim();
     if (text.length > POST_TEXT_MAX_LENGTH) {
@@ -57,33 +60,41 @@ export class PostsService {
     }
 
     const incoming = files || [];
-    // D4=C: block video posts before upload/persist (no unmoderated video)
-    const hasVideoUpload = incoming.some((f) =>
-      (f.mimetype || '').startsWith('video/'),
+    const videoUploads = incoming.filter((file) =>
+      (file.mimetype || '').toLowerCase().startsWith('video/'),
     );
-    if (hasVideoUpload) {
-      const preflight = await this.moderationService.evaluateForPublish({
-        contentType: 'video',
-        text,
-        hasVideo: true,
-      });
-      if (preflight.outcome !== 'PUBLISH') {
-        throw new BadRequestException({
-          message: preflight.message,
-          moderation: {
-            outcome: preflight.outcome,
-            verdict: preflight.verdict,
-            reason: preflight.reason,
-            queueId: preflight.queueId,
-            videoBlocked: preflight.videoBlocked ?? false,
-          },
-        });
+    if (videoUploads.length > 0) {
+      if (videoUploads.length > 1 || videoUploads.length !== incoming.length) {
+        throw new BadRequestException(
+          'A post may include one MP4 video or images, not both.',
+        );
+      }
+      const file = videoUploads[0];
+      const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
+      if (mime !== 'video/mp4') {
+        throw new BadRequestException('Post videos must be MP4.');
+      }
+      if (file.size > POST_VIDEO_MAX_BYTES) {
+        throw new BadRequestException('Video cannot exceed 10 MB.');
+      }
+      const duration = readMp4DurationSeconds(file.buffer);
+      if (duration == null) {
+        throw new BadRequestException(
+          'Could not read this video. Use an MP4 up to 30 seconds.',
+        );
+      }
+      if (duration > POST_VIDEO_MAX_DURATION_SECONDS) {
+        throw new BadRequestException(
+          `Video cannot exceed ${POST_VIDEO_MAX_DURATION_SECONDS} seconds.`,
+        );
       }
     }
 
     const media = await this.mediaService.saveUploads(incoming, {
       allowImages: true,
       allowVideo: true,
+      videoMimeTypes: ['video/mp4'],
+      videoMaxBytes: POST_VIDEO_MAX_BYTES,
     });
 
     const images = media.filter((m) => m.kind === 'image');
@@ -105,34 +116,23 @@ export class PostsService {
     if (videos.length > 1) {
       throw new BadRequestException('A post may include at most 1 video.');
     }
-    if (
-      videos.length === 1 &&
-      durationSeconds !== undefined &&
-      durationSeconds > VIDEO_MAX_DURATION_SECONDS
-    ) {
-      throw new BadRequestException(
-        `Video cannot exceed ${VIDEO_MAX_DURATION_SECONDS} seconds.`,
-      );
-    }
-
     const mediaType =
       videos.length === 1
         ? PostMediaType.VIDEO
         : images.length > 0
           ? PostMediaType.IMAGE
           : PostMediaType.NONE;
+    const textBackground =
+      mediaType === PostMediaType.NONE
+        ? this.resolveTextBackground(backgroundColor)
+        : '';
 
     const mediaUrls = media.map((m) => m.url);
     const decision = await this.moderationService.evaluateForPublish({
-      contentType:
-        mediaType === PostMediaType.IMAGE
-          ? 'image'
-          : mediaType === PostMediaType.VIDEO
-            ? 'video'
-            : 'post',
+      contentType: mediaType === PostMediaType.IMAGE ? 'image' : 'post',
       text,
-      mediaUrls,
-      hasVideo: mediaType === PostMediaType.VIDEO,
+      mediaUrls: mediaType === PostMediaType.VIDEO ? [] : mediaUrls,
+      hasVideo: false,
     });
 
     if (decision.outcome === 'REJECT') {
@@ -151,6 +151,7 @@ export class PostsService {
       const pending = await this.postModel.create({
         authorId: new Types.ObjectId(authorId),
         content: text,
+        backgroundColor: textBackground,
         mediaUrls,
         mediaType,
         likes: [],
@@ -178,6 +179,7 @@ export class PostsService {
     const created = await this.postModel.create({
       authorId: new Types.ObjectId(authorId),
       content: text,
+      backgroundColor: textBackground,
       mediaUrls,
       mediaType,
       likes: [],
@@ -193,6 +195,7 @@ export class PostsService {
 
     const dto = await this.toPostDto(created, authorId);
     const audience = await this.friendsService.getContentAudienceIds(authorId);
+    audience.push(authorId);
     this.notificationsGateway.emitToUsers(audience, 'feed:new_post', {
       itemType: 'post',
       post: dto,
@@ -222,28 +225,62 @@ export class PostsService {
     }
     post.isDeleted = true;
     await post.save();
+    const shares = await this.shareModel.find({ postId: post._id }).exec();
+    await this.shareModel.deleteMany({ postId: post._id }).exec();
+    const audience = new Set(
+      await this.friendsService.getContentAudienceIds(userId),
+    );
+    audience.add(userId);
+    for (const share of shares) {
+      const sharerId = share.sharerId.toString();
+      audience.add(sharerId);
+      const watchers = await this.friendsService.getContentAudienceIds(sharerId);
+      watchers.forEach((id) => audience.add(id));
+    }
+    this.notificationsGateway.emitToUsers([...audience], 'feed:post_deleted', {
+      postId: post._id.toString(),
+    });
     return { message: 'Post deleted.' };
   }
 
   async likePost(userId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
+    if (post.authorId.toString() === userId) {
+      throw new BadRequestException('You cannot like your own post.');
+    }
     const uid = new Types.ObjectId(userId);
     const liked = post.likes.some((id) => id.equals(uid));
-    post.dislikes = post.dislikes.filter((id) => !id.equals(uid));
-    if (liked) {
-      post.likes = post.likes.filter((id) => !id.equals(uid));
-    } else {
-      post.likes.push(uid);
+    if (typeof this.postModel.findOneAndUpdate === 'function') {
+      const updated = await this.postModel
+        .findOneAndUpdate(
+          { _id: post._id, likes: { $ne: uid } },
+          { $addToSet: { likes: uid }, $pull: { dislikes: uid } },
+          { returnDocument: 'after' },
+        )
+        .exec();
+      if (!updated) {
+        return {
+          message: 'Post liked.',
+          post: await this.toPostDto(post, userId),
+        };
+      }
+      await this.notifyPostOwner(updated, userId, NotificationType.LIKE, 'liked');
+      const dto = await this.toPostDto(updated, userId);
+      await this.emitReactionUpdate(updated, dto);
+      return { message: 'Post liked.', post: dto };
     }
+    if (liked) {
+      return { message: 'Post liked.', post: await this.toPostDto(post, userId) };
+    }
+    post.dislikes = post.dislikes.filter((id) => !id.equals(uid));
+    post.likes.push(uid);
     await post.save();
 
-    if (!liked) {
-      await this.notifyPostOwner(post, userId, NotificationType.LIKE, 'liked');
-    }
+    await this.notifyPostOwner(post, userId, NotificationType.LIKE, 'liked');
 
     const dto = await this.toPostDto(post, userId);
     await this.emitReactionUpdate(post, dto);
-    return { message: liked ? 'Like removed.' : 'Post liked.', post: dto };
+    return { message: 'Post liked.', post: dto };
   }
 
   async dislikePost(userId: string, postId: string) {
@@ -307,6 +344,9 @@ export class PostsService {
 
   async addComment(userId: string, postId: string, content: string) {
     const post = await this.getPublishedPostOrThrow(postId);
+    if (post.authorId.toString() === userId) {
+      throw new BadRequestException('You cannot comment on your own post.');
+    }
     const text = content.trim();
     if (!text) {
       throw new BadRequestException('Comment cannot be empty.');
@@ -334,6 +374,32 @@ export class PostsService {
       });
     }
 
+    const recent = await this.commentModel
+      .findOne({
+        postId: post._id,
+        authorId: new Types.ObjectId(userId),
+        content: text,
+        createdAt: { $gte: new Date(Date.now() - 5000) },
+      })
+      .exec();
+    if (recent) {
+      const author = await this.usersService.findById(userId);
+      return {
+        message: 'Comment published.',
+        duplicate: true,
+        comment: {
+          id: recent._id.toString(),
+          postId,
+          authorId: userId,
+          author: author ? this.usersService.toPublicUser(author) : null,
+          content: recent.content,
+          createdAt: recent.createdAt,
+          updatedAt: recent.updatedAt,
+        },
+        post: await this.toPostDto(post, userId),
+      };
+    }
+
     const created = await this.commentModel.create({
       postId: post._id,
       authorId: new Types.ObjectId(userId),
@@ -353,9 +419,28 @@ export class PostsService {
       userId,
       NotificationType.COMMENT,
       'commented on',
+      created._id.toString(),
     );
 
     const author = await this.usersService.findById(userId);
+    const comment = {
+      id: created._id.toString(),
+      postId,
+      authorId: userId,
+      author: author ? this.usersService.toPublicUser(author) : null,
+      content: created.content,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+    };
+    const audience = await this.friendsService.getContentAudienceIds(
+      post.authorId.toString(),
+    );
+    audience.push(post.authorId.toString());
+    this.notificationsGateway.emitToUsers(audience, 'feed:comment', {
+      postId,
+      comment,
+      commentCount: post.commentCount,
+    });
     return {
       message: 'Comment published.',
       moderation: {
@@ -364,54 +449,123 @@ export class PostsService {
         reason: decision.reason,
         queueId: decision.queueId,
       },
-      comment: {
-        id: created._id.toString(),
-        postId: postId,
-        authorId: userId,
-        author: author ? this.usersService.toPublicUser(author) : null,
-        content: created.content,
-        createdAt: created.createdAt,
-        updatedAt: created.updatedAt,
-      },
+      comment,
       post: await this.toPostDto(post, userId),
     };
   }
 
-  async reportPost(userId: string, postId: string, reason: string) {
+  async sharePost(userId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
     if (post.authorId.toString() === userId) {
-      throw new BadRequestException('You cannot report your own post.');
+      throw new BadRequestException('You cannot share your own post.');
+    }
+    const visibleAuthors = await this.friendsService.getFeedAuthorIds(userId);
+    if (!visibleAuthors.includes(post.authorId.toString())) {
+      throw new ForbiddenException('You cannot share this post.');
     }
 
-    await this.reportModel.create({
-      postId: post._id,
-      reporterId: new Types.ObjectId(userId),
-      reason: reason.trim(),
-      status: 'RECORDED',
+    let share;
+    try {
+      share = await this.shareModel.create({
+        sharerId: new Types.ObjectId(userId),
+        postId: post._id,
+      });
+    } catch {
+      const existing = await this.shareModel
+        .findOne({
+          sharerId: new Types.ObjectId(userId),
+          postId: post._id,
+        })
+        .exec();
+      if (!existing) {
+        throw new BadRequestException('Unable to share this post.');
+      }
+      return {
+        message: 'Post shared.',
+        duplicate: true,
+        share: await this.toShareDto(existing, userId),
+      };
+    }
+
+    await this.notifyPostOwner(post, userId, NotificationType.SHARE, 'shared');
+    const shareDto = await this.toShareDto(share, userId);
+    const audience = await this.friendsService.getContentAudienceIds(userId);
+    audience.push(userId);
+    this.notificationsGateway.emitToUsers(audience, 'feed:new_post', {
+      itemType: 'share',
+      share: shareDto,
     });
+    return { message: 'Post shared.', share: shareDto };
+  }
 
-    const { decision, hidden } = await this.moderationService.rescanReportedPost(
-      {
-        postId,
-        text: post.content,
-        mediaUrls: post.mediaUrls,
-        mediaType: post.mediaType,
-        reporterReason: reason.trim(),
-      },
-    );
-
+  async listAuthorPosts(viewerId: string, authorId: string) {
+    if (!Types.ObjectId.isValid(authorId)) {
+      throw new BadRequestException('Invalid user id.');
+    }
+    if (viewerId !== authorId) {
+      const visible = await this.friendsService.getFeedAuthorIds(viewerId);
+      if (!visible.includes(authorId)) {
+        throw new ForbiddenException('You cannot view these posts.');
+      }
+    }
+    const posts = await this.postModel
+      .find({
+        authorId: new Types.ObjectId(authorId),
+        isDeleted: false,
+        status: PostStatus.PUBLISHED,
+      })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .exec();
     return {
-      message: hidden
-        ? 'Thank you, your report has been submitted. The post was removed after AI re-scan.'
-        : 'Thank you, your report has been submitted.',
-      moderation: {
-        outcome: decision.outcome,
-        verdict: decision.verdict,
-        reason: decision.reason,
-        queueId: decision.queueId,
-        hidden,
-      },
+      posts: await Promise.all(posts.map((post) => this.toPostDto(post, viewerId))),
     };
+  }
+
+  async getPost(viewerId: string, postId: string) {
+    const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(viewerId, post);
+    return { post: await this.toPostDto(post, viewerId) };
+  }
+
+  async listLikers(viewerId: string, postId: string) {
+    const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(viewerId, post);
+    const users = await this.usersService.findByIds(
+      post.likes.map((id) => id.toString()),
+    );
+    return { users: users.map((user) => this.usersService.toPublicUser(user)) };
+  }
+
+  async listSharers(viewerId: string, postId: string) {
+    const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(viewerId, post);
+    const shares = await this.shareModel
+      .find({ postId: post._id })
+      .sort({ createdAt: -1 })
+      .exec();
+    const users = await this.usersService.findByIds(
+      shares.map((share) => share.sharerId.toString()),
+    );
+    const byId = new Map(users.map((user) => [user._id.toString(), user]));
+    return {
+      shares: shares.map((share) => {
+        const user = byId.get(share.sharerId.toString());
+        return {
+          id: share._id.toString(),
+          createdAt: share.createdAt,
+          user: user ? this.usersService.toPublicUser(user) : null,
+        };
+      }),
+    };
+  }
+
+  private async assertCanViewPost(viewerId: string, post: PostDocument) {
+    if (post.authorId.toString() === viewerId) return;
+    const visible = await this.friendsService.getFeedAuthorIds(viewerId);
+    if (!visible.includes(post.authorId.toString())) {
+      throw new ForbiddenException('You cannot view this post.');
+    }
   }
 
   async getFeed(viewerId: string, limit = 20, skip = 0) {
@@ -431,8 +585,31 @@ export class PostsService {
       .limit(safeLimit)
       .exec();
 
+    const shareDocs = await this.shareModel
+      .find({ sharerId: { $in: objectIds } })
+      .sort({ createdAt: -1 })
+      .skip(safeSkip)
+      .limit(safeLimit)
+      .exec();
+    const shares = (
+      await Promise.all(
+        shareDocs.map(async (share) => {
+          const original = await this.postModel.findById(share.postId).exec();
+          if (
+            !original ||
+            original.isDeleted ||
+            original.status !== PostStatus.PUBLISHED
+          ) {
+            return null;
+          }
+          return this.toShareDto(share, viewerId, original);
+        }),
+      )
+    ).filter((share) => share !== null);
+
     return {
       posts: await Promise.all(posts.map((p) => this.toPostDto(p, viewerId))),
+      shares,
       limit: safeLimit,
       skip: safeSkip,
     };
@@ -443,6 +620,7 @@ export class PostsService {
     actorId: string,
     type: NotificationType,
     verb: string,
+    contextId?: string,
   ) {
     const ownerId = post.authorId.toString();
     if (ownerId === actorId) return;
@@ -454,8 +632,26 @@ export class PostsService {
       actorId,
       type,
       referenceId: post._id.toString(),
+      contextId,
       message: `${name} ${verb} your post.`,
     });
+  }
+
+  private async toShareDto(
+    share: PostShareDocument,
+    viewerId?: string,
+    original?: PostDocument | null,
+  ) {
+    const post = original ?? (await this.postModel.findById(share.postId).exec());
+    const sharer = await this.usersService.findById(share.sharerId.toString());
+    return {
+      id: share._id.toString(),
+      sharerId: share.sharerId.toString(),
+      sharer: sharer ? this.usersService.toPublicUser(sharer) : null,
+      postId: share.postId.toString(),
+      post: post ? await this.toPostDto(post, viewerId) : null,
+      createdAt: share.createdAt,
+    };
   }
 
   private async emitReactionUpdate(post: PostDocument, dto: Awaited<ReturnType<PostsService['toPostDto']>>) {
@@ -472,6 +668,18 @@ export class PostsService {
       likes: dto.likes,
       dislikes: dto.dislikes,
     });
+  }
+
+  private resolveTextBackground(color?: string) {
+    const value = (color || '').trim().toLowerCase();
+    if (!value) return '';
+    const match = STORY_TEXT_BACKGROUND_COLORS.find(
+      (item) => item.toLowerCase() === value,
+    );
+    if (!match) {
+      throw new BadRequestException('Choose a text background color.');
+    }
+    return match;
   }
 
   private async getPublishedPostOrThrow(
@@ -495,11 +703,23 @@ export class PostsService {
     const author = await this.usersService.findById(post.authorId.toString());
     const likes = post.likes.map((id) => id.toString());
     const dislikes = post.dislikes.map((id) => id.toString());
+    const shareCount = await this.shareModel.countDocuments({ postId: post._id }).exec();
+    const viewerHasShared = viewerId
+      ? Boolean(
+          await this.shareModel
+            .exists({
+              postId: post._id,
+              sharerId: new Types.ObjectId(viewerId),
+            })
+            .exec(),
+        )
+      : false;
     return {
       id: post._id.toString(),
       authorId: post.authorId.toString(),
       author: author ? this.usersService.toPublicUser(author) : null,
       content: post.content,
+      backgroundColor: post.backgroundColor || '',
       mediaUrls: post.mediaUrls,
       mediaType: post.mediaType,
       likes,
@@ -507,6 +727,8 @@ export class PostsService {
       likeCount: likes.length,
       dislikeCount: dislikes.length,
       commentCount: post.commentCount,
+      shareCount,
+      viewerHasShared,
       status: post.status,
       isDeleted: post.isDeleted,
       viewerReaction: viewerId

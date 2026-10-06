@@ -37,6 +37,17 @@ export function getCallState() {
   return { ...state };
 }
 
+export function syncCallPeer(user) {
+  if (!user?.id || state.peer?.id !== user.id) return;
+  setState({
+    peer: {
+      ...state.peer,
+      fullName: user.fullName,
+      profilePicture: user.profilePicture ?? null,
+    },
+  });
+}
+
 export function getCallPhase() {
   return state.phase;
 }

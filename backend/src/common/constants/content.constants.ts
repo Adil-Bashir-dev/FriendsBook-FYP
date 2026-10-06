@@ -1,6 +1,8 @@
 /** FR-PC-1 / FR-PC-6 media limits (M4 decision D2=A). */
 export const POST_TEXT_MAX_LENGTH = 2000;
 export const POST_MAX_IMAGES = 10;
+export const POST_VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+export const POST_VIDEO_MAX_DURATION_SECONDS = 30;
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 export const VIDEO_MAX_DURATION_SECONDS = 60;

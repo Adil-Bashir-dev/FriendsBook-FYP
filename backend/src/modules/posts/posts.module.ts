@@ -10,6 +10,7 @@ import { FeedController } from './feed.controller';
 import { PostsController } from './posts.controller';
 import { PostsService } from './posts.service';
 import { Comment, CommentSchema } from './schemas/comment.schema';
+import { PostShare, PostShareSchema } from './schemas/post-share.schema';
 import { Post, PostSchema } from './schemas/post.schema';
 import { Report, ReportSchema } from './schemas/report.schema';
 
@@ -17,6 +18,7 @@ import { Report, ReportSchema } from './schemas/report.schema';
   imports: [
     MongooseModule.forFeature([
       { name: Post.name, schema: PostSchema },
+      { name: PostShare.name, schema: PostShareSchema },
       { name: Comment.name, schema: CommentSchema },
       { name: Report.name, schema: ReportSchema },
     ]),

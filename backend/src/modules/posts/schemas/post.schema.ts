@@ -21,8 +21,11 @@ export class Post {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
   authorId!: Types.ObjectId;
 
-  @Prop({ required: true, default: '', maxlength: 2000 })
+  @Prop({ required: false, default: '', maxlength: 2000 })
   content!: string;
+
+  @Prop({ required: false, default: '' })
+  backgroundColor!: string;
 
   @Prop({ type: [String], default: [] })
   mediaUrls!: string[];

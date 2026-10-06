@@ -6,6 +6,7 @@ import {
 } from '../friends/friendsSlice';
 import { deleteStory, storyDeleted } from '../stories/storiesSlice';
 import { notificationsApi } from '../../services/api';
+import { withUpdatedUser } from '../../utils/patchUser';
 
 const initialState = {
   items: [],
@@ -128,6 +129,14 @@ const notificationsSlice = createSlice({
   name: 'notifications',
   initialState,
   reducers: {
+    userProfileUpdated(state, action) {
+      const user = action.payload?.user;
+      if (!user?.id) return;
+      state.items = state.items.map((item) => ({
+        ...item,
+        actor: withUpdatedUser(item.actor, user),
+      }));
+    },
     setPanelOpen(state, action) {
       state.panelOpen = Boolean(action.payload);
     },
@@ -156,6 +165,25 @@ const notificationsSlice = createSlice({
     },
     markStoryNotificationUnavailable(state, action) {
       markStoryUnavailable(state, action.payload);
+    },
+    friendshipNotificationsRemoved(state, action) {
+      const otherId = String(action.payload || '');
+      state.items = state.items.filter((notification) => {
+        if (String(notification.actorId) !== otherId) return true;
+        if (
+          notification.type === 'friend_request' ||
+          notification.type === 'friend_accept' ||
+          notification.type === 'message'
+        ) {
+          return false;
+        }
+        return !(
+          notification.type === 'like' &&
+          /liked your story/i.test(notification.message || '')
+        );
+      });
+      state.unreadCount = state.items.filter((notification) => !notification.isRead).length;
+      state.total = state.items.length;
     },
     resetNotificationsState() {
       return initialState;
@@ -246,12 +274,14 @@ const notificationsSlice = createSlice({
 });
 
 export const {
+  userProfileUpdated: notificationsUserUpdated,
   setPanelOpen,
   togglePanel,
   friendRequestNotificationHandled,
   notificationReceived,
   clearNotificationsMessages,
   markStoryNotificationUnavailable,
+  friendshipNotificationsRemoved,
   resetNotificationsState,
 } = notificationsSlice.actions;
 

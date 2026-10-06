@@ -15,6 +15,14 @@
       rel="stylesheet"
     />
     <title>FriendsBook — Connect. Share. Belong.</title>
+    <script>
+      try {
+        var fbTheme = localStorage.getItem('fb_theme');
+        document.documentElement.dataset.theme = fbTheme === 'dark' ? 'dark' : 'light';
+      } catch (e) {
+        document.documentElement.dataset.theme = 'light';
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

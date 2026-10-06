@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   forwardRef,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -13,6 +14,8 @@ import { FRIEND_REQUEST_PENDING_EXPIRY_MS } from '../../common/constants/social.
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
 import { UsersService } from '../users/users.service';
+import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { Story, StoryDocument } from '../stories/schemas/story.schema';
 import { Follow, FollowDocument } from './schemas/follow.schema';
 import {
   FriendRequest,
@@ -30,6 +33,11 @@ export class FriendsService {
     private readonly usersService: UsersService,
     @Inject(forwardRef(() => NotificationsService))
     private readonly notificationsService: NotificationsService,
+    @InjectModel(Story.name)
+    private readonly storyModel: Model<StoryDocument>,
+    @Optional()
+    @Inject(forwardRef(() => NotificationsGateway))
+    private readonly notificationsGateway?: NotificationsGateway,
   ) {}
 
   async sendRequest(senderId: string, receiverId: string) {
@@ -102,6 +110,10 @@ export class FriendsService {
       referenceId: request._id.toString(),
       message: `${acceptor.fullName} accepted your friend request.`,
     });
+    await this.emitSocialCounts([
+      request.senderId.toString(),
+      request.receiverId.toString(),
+    ]);
 
     return {
       message: 'Friend request accepted.',
@@ -193,7 +205,77 @@ export class FriendsService {
     };
   }
 
+  async unfriend(userId: string, otherUserId: string) {
+    if (userId === otherUserId) {
+      throw new BadRequestException('You cannot unfriend yourself.');
+    }
+    if (!Types.ObjectId.isValid(otherUserId)) {
+      throw new BadRequestException('Invalid user id.');
+    }
+
+    const friendship = await this.friendRequestModel
+      .findOne({
+        status: FriendRequestStatus.ACCEPTED,
+        $or: [
+          {
+            senderId: new Types.ObjectId(userId),
+            receiverId: new Types.ObjectId(otherUserId),
+          },
+          {
+            senderId: new Types.ObjectId(otherUserId),
+            receiverId: new Types.ObjectId(userId),
+          },
+        ],
+      })
+      .exec();
+    if (!friendship) {
+      throw new NotFoundException('You are not friends.');
+    }
+
+    await this.friendRequestModel.deleteOne({ _id: friendship._id });
+    await this.notificationsService.removeFriendshipPairNotifications(
+      userId,
+      otherUserId,
+    );
+    await this.revokeStoryPairAccess(userId, otherUserId);
+
+    this.notificationsGateway?.emitToUsers([userId, otherUserId], 'friend:removed', {
+      userId,
+      otherUserId,
+    });
+    this.notificationsGateway?.emitToUsers([userId], 'presence:update', {
+      userId: otherUserId,
+      status: 'offline',
+    });
+    this.notificationsGateway?.emitToUsers([otherUserId], 'presence:update', {
+      userId,
+      status: 'offline',
+    });
+    await this.emitSocialCounts([userId, otherUserId]);
+
+    return { message: 'Friend removed.', userId, otherUserId };
+  }
+
+  /** Removes only this pair from each other's story viewers and likes. */
+  private async revokeStoryPairAccess(userId: string, otherUserId: string) {
+    const userObjectId = new Types.ObjectId(userId);
+    const otherObjectId = new Types.ObjectId(otherUserId);
+    await this.storyModel
+      .updateMany(
+        { authorId: userObjectId },
+        { $pull: { viewers: { userId: otherObjectId }, likes: otherObjectId } },
+      )
+      .exec();
+    await this.storyModel
+      .updateMany(
+        { authorId: otherObjectId },
+        { $pull: { viewers: { userId: userObjectId }, likes: userObjectId } },
+      )
+      .exec();
+  }
+
   async listFriends(userId: string) {
+    await this.requireActiveUser(userId);
     const friendIds = await this.getFriendIds(userId);
     const friends = await this.usersService.findByIds(friendIds);
     return {
@@ -294,6 +376,7 @@ export class FriendsService {
       message: `${follower.fullName} started following you.`,
     });
 
+    await this.emitSocialCounts([followerId, followingId]);
     return { message: 'Now following user.' };
   }
 
@@ -309,7 +392,34 @@ export class FriendsService {
       throw new NotFoundException('Follow relationship not found.');
     }
 
+    await this.emitSocialCounts([followerId, followingId]);
     return { message: 'Unfollowed user.' };
+  }
+
+  async getSocialCounts(userId: string) {
+    const uid = new Types.ObjectId(userId);
+    const [friendCount, followerCount, followingCount] = await Promise.all([
+      this.friendRequestModel
+        .countDocuments({
+          status: FriendRequestStatus.ACCEPTED,
+          $or: [{ senderId: uid }, { receiverId: uid }],
+        })
+        .exec(),
+      this.followModel.countDocuments({ followingId: uid }).exec(),
+      this.followModel.countDocuments({ followerId: uid }).exec(),
+    ]);
+    return { userId, friendCount, followerCount, followingCount };
+  }
+
+  private async emitSocialCounts(userIds: string[]) {
+    if (!this.notificationsGateway) return;
+    const unique = [...new Set(userIds.filter(Boolean))];
+    const payloads = await Promise.all(
+      unique.map((id) => this.getSocialCounts(id)),
+    );
+    for (const payload of payloads) {
+      this.notificationsGateway.emitToUsers(unique, 'social:updated', payload);
+    }
   }
 
   async listFollowers(userId: string) {

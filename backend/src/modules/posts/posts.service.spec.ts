@@ -10,6 +10,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { PostsService } from './posts.service';
 import { Comment } from './schemas/comment.schema';
+import { PostShare } from './schemas/post-share.schema';
 import { Post, PostMediaType, PostStatus } from './schemas/post.schema';
 import { Report } from './schemas/report.schema';
 
@@ -45,6 +46,17 @@ describe('PostsService', () => {
       create: jest.fn(),
       findById: jest.fn(),
       find: jest.fn(),
+      findOneAndUpdate: jest.fn().mockImplementation((_filter, update) => ({
+        exec: async () => {
+          const doc = await postModel.findById().exec();
+          if (!doc) return null;
+          const uid = update.$addToSet?.likes;
+          if (!uid || doc.likes.some((id) => id.equals(uid))) return null;
+          doc.dislikes = doc.dislikes.filter((id) => !id.equals(uid));
+          doc.likes.push(uid);
+          return doc;
+        },
+      })),
     };
     commentModel = {
       create: jest.fn(),
@@ -95,6 +107,15 @@ describe('PostsService', () => {
       providers: [
         PostsService,
         { provide: getModelToken(Post.name), useValue: postModel },
+        {
+          provide: getModelToken(PostShare.name),
+          useValue: {
+            countDocuments: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(0) }),
+            exists: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue(null) }),
+            find: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue([]) }),
+            deleteMany: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) }),
+          },
+        },
         { provide: getModelToken(Comment.name), useValue: commentModel },
         { provide: getModelToken(Report.name), useValue: reportModel },
         { provide: UsersService, useValue: usersService },
@@ -135,7 +156,7 @@ describe('PostsService', () => {
     const result = await service.createPost(userId, 'Hello', []);
     expect(result.post.content).toBe('Hello');
     expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
-      [otherId],
+      expect.arrayContaining([otherId, userId]),
       'feed:new_post',
       expect.objectContaining({ itemType: 'post' }),
     );
@@ -165,7 +186,15 @@ describe('PostsService', () => {
     expect(notificationsService.createNotification).toHaveBeenCalled();
 
     notificationsService.createNotification.mockClear();
-    await service.likePost(userId, postId);
+    await service.likePost(otherId, postId);
+    expect(doc.likes.filter((id) => String(id) === otherId)).toHaveLength(1);
+    expect(notificationsService.createNotification).not.toHaveBeenCalled();
+
+    notificationsService.createNotification.mockClear();
+    await expect(service.likePost(userId, postId)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(doc.likes.map(String)).not.toContain(userId);
     expect(notificationsService.createNotification).not.toHaveBeenCalled();
   });
 
@@ -181,24 +210,6 @@ describe('PostsService', () => {
     await expect(service.softDeletePost(userId, postId)).rejects.toBeInstanceOf(
       ForbiddenException,
     );
-  });
-
-  it('records a report and triggers AI re-scan (D7)', async () => {
-    const doc = {
-      _id: new Types.ObjectId(postId),
-      authorId: new Types.ObjectId(otherId),
-      content: 'Hello',
-      mediaUrls: [],
-      mediaType: PostMediaType.NONE,
-      isDeleted: false,
-      status: PostStatus.PUBLISHED,
-    };
-    postModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(doc) });
-    reportModel.create.mockResolvedValue({});
-    const result = await service.reportPost(userId, postId, 'Spam content here');
-    expect(result.message).toMatch(/submitted/i);
-    expect(reportModel.create).toHaveBeenCalled();
-    expect(moderationService.rescanReportedPost).toHaveBeenCalled();
   });
 
   it('rejects unsafe posts without creating a Post document (D6)', async () => {
@@ -254,7 +265,7 @@ describe('PostsService', () => {
     );
   });
 
-  it('blocks video posts before upload (D4)', async () => {
+  it('rejects an unreadable post video before upload', async () => {
     moderationService.evaluateForPublish.mockResolvedValue({
       outcome: 'REJECT',
       verdict: 'UNSAFE',

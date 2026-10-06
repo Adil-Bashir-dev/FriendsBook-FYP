@@ -15,9 +15,9 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
   markStoryNotificationUnavailable,
-  setPanelOpen,
 } from '../../features/notifications/notificationsSlice';
 import { openLikedStory } from '../../features/stories/storiesSlice';
+import ConfirmDialog from '../ConfirmDialog';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
@@ -58,17 +58,31 @@ function NotificationsBell() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { accessToken, user } = useSelector((state) => state.auth);
-  const { items, unreadCount, panelOpen, status, error, info } = useSelector(
+  const { items, unreadCount, status, error, info } = useSelector(
     (state) => state.notifications,
   );
   const [requestPopup, setRequestPopup] = useState(null);
   const [popupBusy, setPopupBusy] = useState(false);
   const [popupError, setPopupError] = useState('');
-  const rootRef = useRef(null);
+  const [confirm, setConfirm] = useState(null);
+  const unreadOnOpen = useRef(unreadCount);
+  unreadOnOpen.current = unreadCount;
 
   useEffect(() => {
-    if (!accessToken) return;
-    dispatch(loadNotifications());
+    if (!accessToken) return undefined;
+    dispatch(clearNotificationsMessages());
+    const refresh = async () => {
+      if (unreadOnOpen.current > 0) {
+        const marked = await dispatch(markAllNotificationsRead({ silent: true }));
+        if (markAllNotificationsRead.rejected.match(marked)) {
+          dispatch(loadNotifications());
+          return;
+        }
+      }
+      dispatch(loadNotifications());
+    };
+    refresh();
+    return undefined;
   }, [accessToken, dispatch]);
 
   useEffect(() => {
@@ -80,37 +94,6 @@ function NotificationsBell() {
       setPopupError('');
     }
   }, [items, requestPopup]);
-
-  useEffect(() => {
-    if (!panelOpen) return undefined;
-    const onPointerDown = (event) => {
-      if (rootRef.current && !rootRef.current.contains(event.target)) {
-        dispatch(setPanelOpen(false));
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [panelOpen, dispatch]);
-
-  const openPanel = () => {
-    if (panelOpen) {
-      dispatch(setPanelOpen(false));
-      return;
-    }
-    dispatch(setPanelOpen(true));
-    dispatch(clearNotificationsMessages());
-    const refresh = async () => {
-      if (unreadCount > 0) {
-        const marked = await dispatch(markAllNotificationsRead({ silent: true }));
-        if (markAllNotificationsRead.rejected.match(marked)) {
-          dispatch(loadNotifications());
-          return;
-        }
-      }
-      dispatch(loadNotifications());
-    };
-    refresh();
-  };
 
   const onMarkRead = (notification) => {
     if (!notification.isRead) {
@@ -126,7 +109,6 @@ function NotificationsBell() {
         dispatch(markStoryNotificationUnavailable(notification.referenceId));
         return;
       }
-      dispatch(setPanelOpen(false));
       return;
     }
     if (isActionableFriendRequest(notification)) {
@@ -137,8 +119,20 @@ function NotificationsBell() {
       return;
     }
     onMarkRead(notification);
+    if (
+      ['like', 'comment', 'share'].includes(notification.type) &&
+      notification.referenceId &&
+      !isStoryLike(notification)
+    ) {
+      const params = new URLSearchParams({ post: notification.referenceId });
+      if (notification.type === 'comment') {
+        params.set('focus', 'comments');
+        if (notification.contextId) params.set('comment', notification.contextId);
+      }
+      navigate(`/app?${params.toString()}`);
+      return;
+    }
     if (notification.actorId && notification.actorId !== user?.id) {
-      dispatch(setPanelOpen(false));
       navigate(`/users/${notification.actorId}`);
     }
   };
@@ -183,31 +177,17 @@ function NotificationsBell() {
   };
 
   const onClearAll = () => {
-    if (window.confirm('Delete all notifications?')) {
-      dispatch(clearAllNotifications());
-    }
+    setConfirm({
+      message: 'Delete all notifications?',
+      action: () => dispatch(clearAllNotifications()),
+    });
   };
 
   return (
-    <div className="relative" ref={rootRef}>
-      <button
-        type="button"
-        onClick={openPanel}
-        className="relative rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700"
-        aria-label="Notifications"
-      >
-        Notifications
-        {unreadCount > 0 ? (
-          <span className="absolute -right-2 -top-2 inline-flex min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-xs font-semibold text-white">
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
-        ) : null}
-      </button>
-
-      {panelOpen ? (
-        <div className="absolute right-0 z-40 mt-2 w-[22rem] max-w-[90vw] rounded-xl bg-white p-3 shadow-lg ring-1 ring-slate-200">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Notifications</h2>
+    <section className="rounded-2xl bg-white/90 p-4 ring-1 ring-slate-200">
+      <div>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-slate-900">Notifications</h2>
             <div className="flex gap-2 text-xs">
               <button
                 type="button"
@@ -239,17 +219,16 @@ function NotificationsBell() {
             </p>
           ) : null}
 
-          <ul className="max-h-80 space-y-2 overflow-y-auto">
+          <ul className="space-y-2">
             {items.map((notification) => {
               const actionable = isActionableFriendRequest(notification);
-              const storyLike = isStoryLike(notification);
               const emphasized = notificationIsEmphasized(notification);
               const actorName = notification.actor?.fullName || '';
               const createdLabel = formatTimestamp(notification.createdAt);
               return (
                 <li
                   key={notification.id}
-                  className={`rounded-lg border px-3 py-2 ${
+                  className={`rounded-lg border px-3 py-2 transition hover:bg-slate-100 hover:shadow-md ${
                     emphasized
                       ? 'border-slate-200 bg-slate-50 font-medium text-slate-900'
                       : 'border-slate-100 bg-white font-normal text-slate-600'
@@ -260,19 +239,17 @@ function NotificationsBell() {
                     className="flex w-full items-start gap-2 text-left text-sm"
                     onClick={() => onOpenItem(notification)}
                   >
-                    {storyLike ? (
-                      notification.actor?.profilePicture ? (
-                        <img
-                          src={notification.actor.profilePicture}
-                          alt=""
-                          className="mt-0.5 h-8 w-8 shrink-0 rounded-full object-cover"
-                        />
-                      ) : (
-                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
-                          {nameInitials(actorName) || '?'}
-                        </span>
-                      )
-                    ) : null}
+                    {notification.actor?.profilePicture ? (
+                      <img
+                        src={notification.actor.profilePicture}
+                        alt=""
+                        className="mt-0.5 h-8 w-8 shrink-0 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+                        {nameInitials(actorName) || '?'}
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1">
                       <span className={emphasized ? 'font-semibold' : 'font-normal'}>
                         {notification.message}
@@ -293,8 +270,7 @@ function NotificationsBell() {
               );
             })}
           </ul>
-        </div>
-      ) : null}
+      </div>
 
       {requestPopup ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -340,7 +316,16 @@ function NotificationsBell() {
           </div>
         </div>
       ) : null}
-    </div>
+      <ConfirmDialog
+        message={confirm?.message}
+        onCancel={() => setConfirm(null)}
+        onOk={() => {
+          const action = confirm?.action;
+          setConfirm(null);
+          action?.();
+        }}
+      />
+    </section>
   );
 }
 

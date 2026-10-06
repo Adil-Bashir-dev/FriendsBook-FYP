@@ -30,6 +30,7 @@ export type CreateNotificationInput = {
   actorId?: string;
   type: NotificationType | `${NotificationType}`;
   referenceId?: string;
+  contextId?: string;
   message: string;
 };
 
@@ -67,6 +68,10 @@ export class NotificationsService {
       referenceId:
         input.referenceId && Types.ObjectId.isValid(input.referenceId)
           ? new Types.ObjectId(input.referenceId)
+          : undefined,
+      contextId:
+        input.contextId && Types.ObjectId.isValid(input.contextId)
+          ? new Types.ObjectId(input.contextId)
           : undefined,
       message: input.message,
       isRead: false,
@@ -210,6 +215,41 @@ export class NotificationsService {
     };
   }
 
+  /**
+   * Drops notifications that only exist because A and B are friends.
+   * Follow and post notifications are left in place.
+   */
+  async removeFriendshipPairNotifications(userA: string, userB: string) {
+    if (!Types.ObjectId.isValid(userA) || !Types.ObjectId.isValid(userB)) return;
+    const a = new Types.ObjectId(userA);
+    const b = new Types.ObjectId(userB);
+    const friendTypes = [
+      NotificationType.FRIEND_REQUEST,
+      NotificationType.FRIEND_ACCEPT,
+      NotificationType.MESSAGE,
+    ];
+    await this.notificationModel
+      .deleteMany({
+        $or: [
+          { recipientId: a, actorId: b, type: { $in: friendTypes } },
+          { recipientId: b, actorId: a, type: { $in: friendTypes } },
+          {
+            recipientId: a,
+            actorId: b,
+            type: NotificationType.LIKE,
+            message: { $regex: /liked your story/i },
+          },
+          {
+            recipientId: b,
+            actorId: a,
+            type: NotificationType.LIKE,
+            message: { $regex: /liked your story/i },
+          },
+        ],
+      })
+      .exec();
+  }
+
   async clearAll(userId: string) {
     const result = await this.notificationModel
       .deleteMany({ recipientId: new Types.ObjectId(userId) })
@@ -330,6 +370,7 @@ export class NotificationsService {
       actor,
       type: notification.type,
       referenceId: notification.referenceId?.toString() ?? null,
+      contextId: notification.contextId?.toString() ?? null,
       message: notification.message,
       isRead: notification.isRead,
       isHandled: Boolean(notification.isHandled),

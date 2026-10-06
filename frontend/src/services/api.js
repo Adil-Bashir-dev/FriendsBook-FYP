@@ -56,6 +56,26 @@ export const authApi = {
   logout: (accessToken) =>
     request('/auth/logout', { method: 'POST', accessToken }),
   me: (accessToken) => request('/users/me', { accessToken }),
+  changePassword: (body, accessToken) =>
+    request('/users/me/password', { method: 'PATCH', body, accessToken }),
+  uploadAvatar: async (file, accessToken) => {
+    const form = new FormData();
+    form.append('avatar', file);
+    const response = await fetch(`${API_BASE_URL}/users/me/avatar`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const raw = data?.message;
+      const message = Array.isArray(raw)
+        ? raw.join(', ')
+        : raw || 'Could not update profile picture';
+      throw new Error(message);
+    }
+    return data;
+  },
 };
 
 export const notificationsApi = {
@@ -71,9 +91,10 @@ export const notificationsApi = {
 
 export const feedApi = {
   getFeed: (accessToken) => request('/feed', { accessToken }),
-  createPost: async ({ content, files }, accessToken) => {
+  createPost: async ({ content, files, backgroundColor }, accessToken) => {
     const form = new FormData();
     form.append('content', content || '');
+    if (backgroundColor) form.append('backgroundColor', backgroundColor);
     (files || []).forEach((file) => form.append('media', file));
     const response = await fetch(`${API_BASE_URL}/posts`, {
       method: 'POST',
@@ -129,20 +150,40 @@ export const feedApi = {
     request(`/posts/${postId}`, { method: 'DELETE', accessToken }),
   listComments: (postId, accessToken) =>
     request(`/posts/${postId}/comments`, { accessToken }),
+  listLikers: (postId, accessToken) =>
+    request(`/posts/${postId}/likes`, { accessToken }),
+  listSharers: (postId, accessToken) =>
+    request(`/posts/${postId}/shares`, { accessToken }),
   addComment: (postId, content, accessToken) =>
     request(`/posts/${postId}/comments`, {
       method: 'POST',
       body: { content },
       accessToken,
     }),
-  reportPost: (postId, reason, accessToken) =>
-    request(`/posts/${postId}/report`, {
-      method: 'POST',
-      body: { reason },
-      accessToken,
-    }),
   likeReel: (reelId, accessToken) =>
     request(`/reels/${reelId}/like`, { method: 'POST', accessToken }),
+  deleteReel: (reelId, accessToken) =>
+    request(`/reels/${reelId}`, { method: 'DELETE', accessToken }),
+  listReelLikers: (reelId, accessToken) =>
+    request(`/reels/${reelId}/likes`, { accessToken }),
+  listReelSharers: (reelId, accessToken) =>
+    request(`/reels/${reelId}/shares`, { accessToken }),
+  shareReel: (reelId, accessToken) =>
+    request(`/reels/${reelId}/share`, { method: 'POST', accessToken }),
+  listReelComments: (reelId, accessToken) =>
+    request(`/reels/${reelId}/comments`, { accessToken }),
+  addReelComment: (reelId, content, accessToken) =>
+    request(`/reels/${reelId}/comments`, {
+      method: 'POST',
+      body: { content },
+      accessToken,
+    }),
+  listReels: (accessToken) => request('/reels', { accessToken }),
+  sharePost: (postId, accessToken) =>
+    request(`/posts/${postId}/share`, { method: 'POST', accessToken }),
+  getPost: (postId, accessToken) => request(`/posts/${postId}`, { accessToken }),
+  listAuthorPosts: (userId, accessToken) =>
+    request(`/posts/author/${userId}`, { accessToken }),
 };
 
 export const chatApi = {
@@ -333,6 +374,8 @@ export const friendsApi = {
       method: 'DELETE',
       accessToken,
     }),
+  unfriend: (userId, accessToken) =>
+    request(`/friends/${userId}`, { method: 'DELETE', accessToken }),
   follow: (userId, accessToken) =>
     request(`/users/${userId}/follow`, { method: 'POST', accessToken }),
   unfollow: (userId, accessToken) =>
@@ -341,6 +384,8 @@ export const friendsApi = {
     request(`/users/${userId}/followers`, { accessToken }),
   listFollowing: (userId, accessToken) =>
     request(`/users/${userId}/following`, { accessToken }),
+  listUserFriends: (userId, accessToken) =>
+    request(`/users/${userId}/friends`, { accessToken }),
 };
 
 export function getGoogleAuthUrl() {

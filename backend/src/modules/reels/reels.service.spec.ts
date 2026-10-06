@@ -5,8 +5,11 @@ import { Types } from 'mongoose';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
+import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { UsersService } from '../users/users.service';
 import { ReelsService } from './reels.service';
+import { ReelComment } from './schemas/reel-comment.schema';
+import { ReelShare } from './schemas/reel-share.schema';
 import { Reel, ReelStatus } from './schemas/reel.schema';
 
 describe('ReelsService', () => {
@@ -49,6 +52,18 @@ describe('ReelsService', () => {
       providers: [
         ReelsService,
         { provide: getModelToken(Reel.name), useValue: reelModel },
+        {
+          provide: getModelToken(ReelComment.name),
+          useValue: { find: jest.fn(), create: jest.fn() },
+        },
+        {
+          provide: getModelToken(ReelShare.name),
+          useValue: {
+            countDocuments: jest.fn().mockReturnValue({ exec: async () => 0 }),
+            exists: jest.fn().mockReturnValue({ exec: async () => null }),
+          },
+        },
+        { provide: NotificationsGateway, useValue: { emitToUsers: jest.fn() } },
         { provide: UsersService, useValue: { findById: jest.fn().mockResolvedValue(null) } },
         { provide: FriendsService, useValue: {} },
         { provide: ModerationService, useValue: moderationService },

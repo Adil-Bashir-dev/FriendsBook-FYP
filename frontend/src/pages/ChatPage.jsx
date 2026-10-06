@@ -696,7 +696,7 @@ function ChatPage() {
                       </span>
                     </span>
                     {c.unreadCount > 0 ? (
-                      <span className="inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-semibold text-white">
+                      <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-semibold leading-none text-white">
                         {c.unreadCount}
                       </span>
                     ) : null}

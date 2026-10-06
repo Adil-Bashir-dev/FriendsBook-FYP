@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { chatApi, friendsApi } from '../../services/api';
 import { getAppSocket } from '../../services/socket';
+import { withUpdatedUser } from '../../utils/patchUser';
 
 const initialState = {
   conversations: [],
@@ -332,6 +333,17 @@ const chatSlice = createSlice({
       state.error = null;
       state.info = null;
     },
+    userProfileUpdated(state, action) {
+      const user = action.payload?.user;
+      if (!user?.id) return;
+      const patch = (person) => withUpdatedUser(person, user);
+      state.conversations = state.conversations.map((conversation) => ({
+        ...conversation,
+        otherUser: patch(conversation.otherUser),
+      }));
+      state.friendDirectory = state.friendDirectory.map(patch);
+      state.friendMatches = (state.friendMatches || []).map(patch);
+    },
     setActiveConversation(state, action) {
       const conversationId = action.payload || null;
       state.activeConversationId = conversationId;
@@ -537,6 +549,28 @@ const chatSlice = createSlice({
         ? { userId, at: Date.now() }
         : null;
     },
+    conversationHiddenForUser(state, action) {
+      const otherId = String(action.payload || '');
+      const removedIds = new Set(
+        state.conversations
+          .filter((conversation) => String(conversation.otherUser?.id) === otherId)
+          .map((conversation) => conversation.id),
+      );
+      state.conversations = state.conversations.filter(
+        (conversation) => !removedIds.has(conversation.id),
+      );
+      removedIds.forEach((id) => {
+        delete state.messagesByConversation[id];
+        delete state.typingByConversation[id];
+      });
+      if (removedIds.has(state.activeConversationId)) {
+        state.activeConversationId = null;
+      }
+      state.friendDirectory = state.friendDirectory.filter(
+        (person) => String(person.id) !== otherId,
+      );
+      state.totalUnread = recomputeUnread(state.conversations);
+    },
     resetChatState() {
       return initialState;
     },
@@ -633,6 +667,7 @@ const chatSlice = createSlice({
 });
 
 export const {
+  userProfileUpdated: chatUserUpdated,
   clearChatMessages,
   setActiveConversation,
   chatMessageReceived,
@@ -645,6 +680,7 @@ export const {
   presenceUpdated,
   presenceSnapshot,
   typingUpdated,
+  conversationHiddenForUser,
   resetChatState,
 } = chatSlice.actions;
 

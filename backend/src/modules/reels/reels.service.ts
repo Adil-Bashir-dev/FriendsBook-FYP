@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,17 +13,25 @@ import {
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
+import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { UsersService } from '../users/users.service';
+import { ReelComment, ReelCommentDocument } from './schemas/reel-comment.schema';
+import { ReelShare, ReelShareDocument } from './schemas/reel-share.schema';
 import { Reel, ReelDocument, ReelStatus } from './schemas/reel.schema';
 
 @Injectable()
 export class ReelsService {
   constructor(
     @InjectModel(Reel.name) private readonly reelModel: Model<ReelDocument>,
+    @InjectModel(ReelComment.name)
+    private readonly commentModel: Model<ReelCommentDocument>,
+    @InjectModel(ReelShare.name)
+    private readonly shareModel: Model<ReelShareDocument>,
     private readonly usersService: UsersService,
     private readonly friendsService: FriendsService,
     private readonly moderationService: ModerationService,
     private readonly mediaService: MediaService,
+    private readonly notificationsGateway: NotificationsGateway,
   ) {}
 
   async createReel(
@@ -168,25 +177,226 @@ export class ReelsService {
 
   async likeReel(userId: string, reelId: string) {
     const reel = await this.getPublishedReelOrThrow(reelId);
-    const uid = new Types.ObjectId(userId);
-    const liked = reel.likes.some((id) => id.equals(uid));
-    if (liked) {
-      reel.likes = reel.likes.filter((id) => !id.equals(uid));
-    } else {
-      reel.likes.push(uid);
+    await this.assertCanViewReel(userId, reel);
+    if (reel.authorId.toString() === userId) {
+      throw new BadRequestException('You cannot like your own reel.');
     }
-    await reel.save();
+    const uid = new Types.ObjectId(userId);
+    if (!reel.likes.some((id) => id.equals(uid))) {
+      reel.likes.push(uid);
+      await reel.save();
+    }
+    const dto = await this.toReelDto(reel, userId);
+    this.emitEngagement(reel, dto);
+    return { message: 'Reel liked.', reel: dto };
+  }
+
+  async listLikers(viewerId: string, reelId: string) {
+    const reel = await this.getPublishedReelOrThrow(reelId);
+    await this.assertCanViewReel(viewerId, reel);
+    const users = await this.usersService.findByIds(
+      reel.likes.map((id) => id.toString()),
+    );
+    return { users: users.map((user) => this.usersService.toPublicUser(user)) };
+  }
+
+  async listSharers(viewerId: string, reelId: string) {
+    const reel = await this.getPublishedReelOrThrow(reelId);
+    await this.assertCanViewReel(viewerId, reel);
+    const shares = await this.shareModel
+      .find({ reelId: reel._id })
+      .sort({ createdAt: -1 })
+      .exec();
+    const users = await this.usersService.findByIds(
+      shares.map((share) => share.sharerId.toString()),
+    );
+    const byId = new Map(users.map((user) => [user._id.toString(), user]));
     return {
-      message: liked ? 'Like removed.' : 'Reel liked.',
-      reel: await this.toReelDto(reel, userId),
+      shares: shares.map((share) => {
+        const user = byId.get(share.sharerId.toString());
+        return {
+          id: share._id.toString(),
+          createdAt: share.createdAt,
+          user: user ? this.usersService.toPublicUser(user) : null,
+        };
+      }),
     };
   }
 
-  async viewReel(userId: string, reelId: string) {
+  async shareReel(userId: string, reelId: string) {
     const reel = await this.getPublishedReelOrThrow(reelId);
-    reel.views += 1;
+    await this.assertCanViewReel(userId, reel);
+    if (reel.authorId.toString() === userId) {
+      throw new BadRequestException('You cannot share your own reel.');
+    }
+    let share;
+    try {
+      share = await this.shareModel.create({
+        sharerId: new Types.ObjectId(userId),
+        reelId: reel._id,
+      });
+    } catch {
+      const existing = await this.shareModel
+        .findOne({
+          sharerId: new Types.ObjectId(userId),
+          reelId: reel._id,
+        })
+        .exec();
+      if (!existing) {
+        throw new BadRequestException('Unable to share this reel.');
+      }
+      return {
+        message: 'Reel shared.',
+        duplicate: true,
+        reel: await this.toReelDto(reel, userId),
+      };
+    }
+    const dto = await this.toReelDto(reel, userId);
+    this.emitEngagement(reel, dto, userId);
+    return { message: 'Reel shared.', reel: dto };
+  }
+
+  async listComments(viewerId: string, reelId: string) {
+    const reel = await this.getPublishedReelOrThrow(reelId);
+    await this.assertCanViewReel(viewerId, reel);
+    const comments = await this.commentModel
+      .find({ reelId: reel._id, isDeleted: false })
+      .sort({ createdAt: 1 })
+      .exec();
+    const authors = await this.usersService.findByIds(
+      comments.map((comment) => comment.authorId.toString()),
+    );
+    const map = new Map(authors.map((user) => [user._id.toString(), user]));
+    return {
+      comments: comments.map((comment) => ({
+        id: comment._id.toString(),
+        reelId,
+        authorId: comment.authorId.toString(),
+        author: map.has(comment.authorId.toString())
+          ? this.usersService.toPublicUser(map.get(comment.authorId.toString())!)
+          : null,
+        content: comment.content,
+        createdAt: comment.createdAt,
+        updatedAt: comment.updatedAt,
+      })),
+    };
+  }
+
+  async addComment(userId: string, reelId: string, content: string) {
+    const reel = await this.getPublishedReelOrThrow(reelId);
+    await this.assertCanViewReel(userId, reel);
+    if (reel.authorId.toString() === userId) {
+      throw new BadRequestException('You cannot comment on your own reel.');
+    }
+    const text = content.trim();
+    if (!text) {
+      throw new BadRequestException('Comment cannot be empty.');
+    }
+    const decision = await this.moderationService.evaluateForPublish({
+      contentType: 'comment',
+      text,
+    });
+    if (decision.outcome !== 'PUBLISH') {
+      throw new BadRequestException({
+        message:
+          decision.outcome === 'HOLD_PENDING'
+            ? 'Comment moderation is temporarily unavailable. Please try again shortly.'
+            : decision.message,
+      });
+    }
+    const created = await this.commentModel.create({
+      reelId: reel._id,
+      authorId: new Types.ObjectId(userId),
+      content: text,
+      isDeleted: false,
+    });
+    reel.commentCount = (reel.commentCount || 0) + 1;
     await reel.save();
-    return { message: 'View recorded.', reel: await this.toReelDto(reel, userId) };
+    const author = await this.usersService.findById(userId);
+    const comment = {
+      id: created._id.toString(),
+      reelId,
+      authorId: userId,
+      author: author ? this.usersService.toPublicUser(author) : null,
+      content: created.content,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
+    };
+    const dto = await this.toReelDto(reel, userId);
+    this.emitEngagement(reel, dto);
+    this.emitComment(reel, comment, dto.commentCount);
+    return { message: 'Comment published.', comment, reel: dto };
+  }
+
+  async deleteReel(userId: string, reelId: string) {
+    if (!Types.ObjectId.isValid(reelId)) {
+      throw new BadRequestException('Invalid reel id.');
+    }
+    const reel = await this.reelModel.findById(reelId).exec();
+    if (!reel || reel.status !== ReelStatus.PUBLISHED) {
+      throw new NotFoundException('Reel not found.');
+    }
+    if (reel.authorId.toString() !== userId) {
+      throw new ForbiddenException('You can only delete your own reels.');
+    }
+    if (reel.isDeleted) {
+      return { message: 'Reel already deleted.' };
+    }
+    reel.isDeleted = true;
+    await reel.save();
+    await this.shareModel.deleteMany({ reelId: reel._id }).exec();
+    const audience = await this.friendsService.getContentAudienceIds(userId);
+    audience.push(userId);
+    this.notificationsGateway.emitToUsers(audience, 'reel:deleted', {
+      reelId: reel._id.toString(),
+    });
+    return { message: 'Reel deleted.' };
+  }
+
+  private async assertCanViewReel(viewerId: string, reel: ReelDocument) {
+    const authors = await this.friendsService.getFeedAuthorIds(viewerId);
+    if (!authors.includes(reel.authorId.toString())) {
+      throw new ForbiddenException('You cannot view this reel.');
+    }
+  }
+
+  private emitEngagement(
+    reel: ReelDocument,
+    dto: { likeCount: number; commentCount: number; shareCount: number; likes: string[] },
+    sharerId?: string,
+  ) {
+    void this.friendsService
+      .getContentAudienceIds(reel.authorId.toString())
+      .then((audience) => {
+        audience.push(reel.authorId.toString());
+        this.notificationsGateway.emitToUsers(audience, 'reel:engagement', {
+          reelId: reel._id.toString(),
+          likeCount: dto.likeCount,
+          commentCount: dto.commentCount,
+          shareCount: dto.shareCount,
+          likes: dto.likes,
+          sharerId,
+        });
+      })
+      .catch(() => undefined);
+  }
+
+  private emitComment(
+    reel: ReelDocument,
+    comment: { id: string },
+    commentCount: number,
+  ) {
+    void this.friendsService
+      .getContentAudienceIds(reel.authorId.toString())
+      .then((audience) => {
+        audience.push(reel.authorId.toString());
+        this.notificationsGateway.emitToUsers(audience, 'reel:comment', {
+          reelId: reel._id.toString(),
+          comment,
+          commentCount,
+        });
+      })
+      .catch(() => undefined);
   }
 
   private async getPublishedReelOrThrow(reelId: string) {
@@ -203,6 +413,17 @@ export class ReelsService {
   private async toReelDto(reel: ReelDocument, viewerId?: string) {
     const author = await this.usersService.findById(reel.authorId.toString());
     const likes = reel.likes.map((id) => id.toString());
+    const shareCount = await this.shareModel.countDocuments({ reelId: reel._id }).exec();
+    const viewerHasShared = viewerId
+      ? Boolean(
+          await this.shareModel
+            .exists({
+              reelId: reel._id,
+              sharerId: new Types.ObjectId(viewerId),
+            })
+            .exec(),
+        )
+      : false;
     return {
       id: reel._id.toString(),
       authorId: reel.authorId.toString(),
@@ -211,8 +432,10 @@ export class ReelsService {
       videoUrl: reel.videoUrl,
       likes,
       likeCount: likes.length,
-      views: reel.views,
+      commentCount: reel.commentCount || 0,
+      shareCount,
       viewerHasLiked: viewerId ? likes.includes(viewerId) : false,
+      viewerHasShared,
       status: reel.status,
       createdAt: reel.createdAt,
       updatedAt: reel.updatedAt,

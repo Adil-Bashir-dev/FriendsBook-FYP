@@ -64,4 +64,12 @@ export class FriendsController {
   listFriends(@Req() req: { user: { userId: string } }) {
     return this.friendsService.listFriends(req.user.userId);
   }
+
+  @Delete(':userId')
+  async unfriend(
+    @Req() req: { user: { userId: string } },
+    @Param('userId') userId: string,
+  ) {
+    return this.friendsService.unfriend(req.user.userId, userId);
+  }
 }

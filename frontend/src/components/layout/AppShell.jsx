@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link, useNavigate } from 'react-router-dom';
-import { logoutUser } from '../../features/auth/authSlice';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { authUserUpdated, logoutUser } from '../../features/auth/authSlice';
+import { chatUserUpdated, conversationHiddenForUser } from '../../features/chat/chatSlice';
 import {
   chatMessageDeleted,
   chatMessageReceived,
@@ -17,17 +18,39 @@ import {
 } from '../../features/chat/chatSlice';
 import { resetMarketplaceState } from '../../features/marketplace/marketplaceSlice';
 import {
+  commentReceived,
   feedItemReceived,
+  feedUserUpdated,
+  postDeleted,
   reactionUpdated,
+  reelCommentReceived,
+  reelDeleted,
+  reelEngagementUpdated,
 } from '../../features/feed/feedSlice';
 import {
+  friendRemoved,
+  friendsUserUpdated,
+  loadFollowers,
+  loadFollowing,
+  loadFriends,
+  loadProfileFriends,
+  loadUserProfile,
+  socialCountsUpdated,
+} from '../../features/friends/friendsSlice';
+import {
   friendRequestNotificationHandled,
+  notificationsUserUpdated,
+  loadNotifications,
+  friendshipNotificationsRemoved,
   notificationReceived,
   resetNotificationsState,
 } from '../../features/notifications/notificationsSlice';
 import {
+  storiesAccessRevoked,
+  storiesUserUpdated,
   storyDeleted,
   storyLiked,
+  loadStories,
   storyReceived,
   storyViewUpdated,
 } from '../../features/stories/storiesSlice';
@@ -38,6 +61,11 @@ import {
 } from '../../services/socket';
 import CallOverlay from '../../features/calls/CallOverlay';
 import {
+  cancelOutgoingCall,
+  declineIncomingCall,
+  endActiveCall,
+  getCallState,
+  syncCallPeer,
   handleCallAccepted,
   handleCallEnded,
   handleCallMute,
@@ -46,20 +74,30 @@ import {
   leaveCallBeforeLogout,
   reconcileCallAfterConnect,
 } from '../../features/calls/callSession';
-import NotificationsBell from '../notifications/NotificationsBell';
 import StoryViewer from '../stories/StoryViewer';
+import ThemeToggle from '../theme/ThemeToggle';
+import { nameInitials } from '../../utils/nameInitials';
 
-function AppShell({ title, children }) {
+function AppShell({ children }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { accessToken, user } = useSelector((state) => state.auth);
+  const viewedUserId = useSelector((state) => state.friends.selectedProfile?.user?.id);
   const totalUnread = useSelector((state) => state.chat.totalUnread);
+  const notificationUnread = useSelector((state) => state.notifications.unreadCount);
+  const sectionTabClass = (isActive, extra = '') =>
+    `${extra}shrink-0 rounded-lg border px-3 py-2 text-sm font-medium ${
+      isActive
+        ? 'fb-nav-active border-black text-white'
+        : 'border-slate-300 text-slate-700'
+    }`;
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     if (!accessToken) return undefined;
     dispatch(loadConversations());
+    dispatch(loadNotifications());
     return undefined;
   }, [accessToken, dispatch]);
 
@@ -74,13 +112,61 @@ function AppShell({ title, children }) {
       onNotificationHandled: (payload) =>
         dispatch(friendRequestNotificationHandled(payload)),
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
-      onReactionUpdate: (payload) => dispatch(reactionUpdated(payload)),
+      onReactionUpdate: (payload) =>
+        dispatch(reactionUpdated({ ...payload, currentUserId: user?.id })),
+      onFeedPostDeleted: (payload) => dispatch(postDeleted(payload)),
+      onFeedComment: (payload) => dispatch(commentReceived(payload)),
+      onReelEngagement: (payload) =>
+        dispatch(reelEngagementUpdated({ ...payload, currentUserId: user?.id })),
+      onReelComment: (payload) => dispatch(reelCommentReceived(payload)),
+      onReelDeleted: (payload) => dispatch(reelDeleted(payload)),
       onStoryNew: (payload) =>
         dispatch(storyReceived({ ...payload, currentUserId: user?.id })),
       onStoryView: (payload) => dispatch(storyViewUpdated(payload)),
       onStoryLike: (payload) =>
         dispatch(storyLiked({ ...payload, currentUserId: user?.id })),
       onStoryDeleted: (payload) => dispatch(storyDeleted(payload)),
+      onFriendRemoved: (payload) => {
+        const otherId =
+          payload?.userId === user?.id ? payload?.otherUserId : payload?.userId;
+        if (!otherId || otherId === user?.id) return;
+        const call = getCallState();
+        if (call.peer?.id === otherId) {
+          if (call.phase === 'calling') cancelOutgoingCall();
+          else if (call.phase === 'ringing') declineIncomingCall();
+          else if (call.phase === 'connected') endActiveCall();
+        }
+        dispatch(friendRemoved(otherId));
+        dispatch(storiesAccessRevoked(otherId));
+        dispatch(conversationHiddenForUser(otherId));
+        dispatch(friendshipNotificationsRemoved(otherId));
+        dispatch(loadStories());
+        dispatch(loadConversations());
+        dispatch(loadNotifications());
+        dispatch(loadFriends());
+        if (viewedUserId === otherId) dispatch(loadUserProfile(otherId));
+      },
+      onUserUpdated: (payload) => {
+        const next = payload?.user;
+        if (!next?.id) return;
+        dispatch(authUserUpdated(payload));
+        dispatch(friendsUserUpdated(payload));
+        dispatch(feedUserUpdated(payload));
+        dispatch(storiesUserUpdated(payload));
+        dispatch(chatUserUpdated(payload));
+        dispatch(notificationsUserUpdated(payload));
+        syncCallPeer(next);
+      },
+      onSocialUpdated: (payload) => {
+        if (!payload?.userId) return;
+        dispatch(socialCountsUpdated(payload));
+        if (payload.userId === viewedUserId) {
+          dispatch(loadFollowers(viewedUserId));
+          dispatch(loadFollowing(viewedUserId));
+          dispatch(loadProfileFriends(viewedUserId));
+        }
+        if (payload.userId === user?.id) dispatch(loadFriends());
+      },
       onChatMessage: (payload) => {
         dispatch(
           chatMessageReceived({
@@ -109,6 +195,7 @@ function AppShell({ title, children }) {
       onCallMute: (payload) => handleCallMute(payload),
       onSocketConnect: (socket) => {
         reconcileCallAfterConnect(socket);
+        dispatch(loadStories('silent'));
         const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
         socket.emit('chat:reconnect-sync', { since }, (response) => {
           if (response?.ok) dispatch(chatSyncReceived(response));
@@ -119,7 +206,7 @@ function AppShell({ title, children }) {
     return () => {
       getAppSocket()?.emit('chat:active', { conversationId: null });
     };
-  }, [accessToken, dispatch, user?.id]);
+  }, [accessToken, dispatch, user?.id, viewedUserId]);
 
   useEffect(() => {
     if (!confirmLogout) return undefined;
@@ -161,51 +248,95 @@ function AppShell({ title, children }) {
   return (
     <main className="min-h-screen px-4 py-8">
       <div className="mx-auto max-w-3xl space-y-6">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.18em] text-slate-500">
-              FriendsBook
-            </p>
-            <h1 className="mt-1 text-3xl font-bold text-slate-900">{title}</h1>
-            {user?.fullName ? (
-              <p className="mt-1 text-sm text-slate-500">Signed in as {user.fullName}</p>
-            ) : null}
+        <header className="space-y-4">
+          <div className="flex justify-center">
+            <Link to="/app" className="inline-flex shrink-0 items-center" aria-label="FriendsBook">
+              <img
+                src="/friendsbook-logo-light.png"
+                alt="FriendsBook"
+                className="fb-logo fb-logo-light h-24 w-auto sm:h-28"
+              />
+              <img
+                src="/friendsbook-logo-dark.png?v=2"
+                alt=""
+                className="fb-logo fb-logo-dark h-24 w-auto sm:h-28"
+              />
+            </Link>
           </div>
-          <nav className="flex flex-wrap items-center gap-2">
-            <Link
+          <div className="flex items-center justify-between gap-3">
+            {user?.fullName ? (
+              <Link
+                to={`/users/${user.id}`}
+                className="inline-flex min-w-0 items-center gap-3"
+              >
+                {user.profilePicture ? (
+                  <img
+                    src={user.profilePicture}
+                    alt=""
+                    className="h-16 w-16 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-slate-200 text-xl font-semibold text-slate-700">
+                    {nameInitials(user.fullName)}
+                  </span>
+                )}
+                <span className="truncate text-2xl font-bold text-slate-900">{user.fullName}</span>
+              </Link>
+            ) : (
+              <span />
+            )}
+            <ThemeToggle />
+          </div>
+          <nav className="flex items-center gap-2 overflow-x-auto px-1 pb-1 pt-3">
+            <NavLink
               to="/app"
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+              end
+              className={({ isActive }) => sectionTabClass(isActive)}
             >
               Feed
-            </Link>
-            <Link
+            </NavLink>
+            <NavLink
               to="/friends"
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+              end
+              className={({ isActive }) => sectionTabClass(isActive)}
             >
               Friends
-            </Link>
-            <Link
+            </NavLink>
+            <NavLink
               to="/messages"
-              className="relative rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+              end
+              className={({ isActive }) => sectionTabClass(isActive, 'relative ')}
             >
               Messages
               {totalUnread > 0 ? (
-                <span className="absolute -right-2 -top-2 inline-flex min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-xs font-semibold text-white">
+                <span className="absolute -right-2 -top-2 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-semibold leading-none text-white">
                   {totalUnread > 99 ? '99+' : totalUnread}
                 </span>
               ) : null}
-            </Link>
-            <Link
+            </NavLink>
+            <NavLink
               to="/marketplace"
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+              end
+              className={({ isActive }) => sectionTabClass(isActive)}
             >
               Marketplace
-            </Link>
-            <NotificationsBell />
+            </NavLink>
+            <NavLink
+              to="/notifications"
+              end
+              className={({ isActive }) => sectionTabClass(isActive, 'relative ')}
+            >
+              Notifications
+              {notificationUnread > 0 ? (
+                <span className="absolute -right-2 -top-2 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-semibold leading-none text-white">
+                  {notificationUnread > 99 ? '99+' : notificationUnread}
+                </span>
+              ) : null}
+            </NavLink>
             <button
               type="button"
               onClick={requestLogout}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
+              className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
             >
               Logout
             </button>

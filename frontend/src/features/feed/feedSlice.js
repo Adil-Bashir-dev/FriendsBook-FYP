@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { feedApi } from '../../services/api';
+import { withUpdatedUser } from '../../utils/patchUser';
 
 const initialState = {
   items: [],
@@ -7,8 +8,44 @@ const initialState = {
   error: null,
   info: null,
   commentsByPost: {},
+  likersByPost: {},
+  sharersByPost: {},
+  commentsByReel: {},
+  likersByReel: {},
+  sharersByReel: {},
+  reelOverlays: {},
   createStatus: 'idle',
+  profileUserId: null,
+  profilePosts: [],
+  profileStatus: 'idle',
 };
+
+function patchStoredPost(state, postId, updater) {
+  state.items = state.items.map((item) => {
+    if (item.itemType === 'post' && item.post?.id === postId) {
+      return { ...item, post: updater(item.post) };
+    }
+    if (item.itemType === 'share' && item.share?.post?.id === postId) {
+      return {
+        ...item,
+        share: { ...item.share, post: updater(item.share.post) },
+      };
+    }
+    return item;
+  });
+  state.profilePosts = state.profilePosts.map((post) =>
+    post.id === postId ? updater(post) : post,
+  );
+}
+
+function removeStoredPost(state, postId) {
+  state.items = state.items.filter((item) => {
+    if (item.itemType === 'post' && item.post?.id === postId) return false;
+    if (item.itemType === 'share' && item.share?.post?.id === postId) return false;
+    return true;
+  });
+  state.profilePosts = state.profilePosts.filter((post) => post.id !== postId);
+}
 
 function getToken(getState) {
   return getState().auth.accessToken;
@@ -27,9 +64,12 @@ export const loadFeed = createAsyncThunk(
 
 export const createPost = createAsyncThunk(
   'feed/createPost',
-  async ({ content, files }, { getState, rejectWithValue }) => {
+  async ({ content, files, backgroundColor }, { getState, rejectWithValue }) => {
     try {
-      return await feedApi.createPost({ content, files }, getToken(getState));
+      return await feedApi.createPost(
+        { content, files, backgroundColor },
+        getToken(getState),
+      );
     } catch (error) {
       return rejectWithValue({
         message: error.message,
@@ -113,11 +153,134 @@ export const addComment = createAsyncThunk(
   },
 );
 
-export const reportPost = createAsyncThunk(
-  'feed/reportPost',
-  async ({ postId, reason }, { getState, rejectWithValue }) => {
+export const loadPostLikers = createAsyncThunk(
+  'feed/loadPostLikers',
+  async (postId, { getState, rejectWithValue }) => {
     try {
-      return await feedApi.reportPost(postId, reason, getToken(getState));
+      const data = await feedApi.listLikers(postId, getToken(getState));
+      return { postId, users: data.users || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const loadPostSharers = createAsyncThunk(
+  'feed/loadPostSharers',
+  async (postId, { getState, rejectWithValue }) => {
+    try {
+      const data = await feedApi.listSharers(postId, getToken(getState));
+      return { postId, shares: data.shares || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const sharePost = createAsyncThunk(
+  'feed/sharePost',
+  async (postId, { getState, rejectWithValue }) => {
+    try {
+      return await feedApi.sharePost(postId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const loadAuthorPosts = createAsyncThunk(
+  'feed/loadAuthorPosts',
+  async (userId, { getState, rejectWithValue }) => {
+    try {
+      const data = await feedApi.listAuthorPosts(userId, getToken(getState));
+      return { userId, posts: data.posts || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const ensurePost = createAsyncThunk(
+  'feed/ensurePost',
+  async (postId, { getState, rejectWithValue }) => {
+    try {
+      return await feedApi.getPost(postId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+function mergeReelOverlay(state, reel) {
+  if (!reel?.id) return;
+  state.reelOverlays = state.reelOverlays || {};
+  state.reelOverlays[reel.id] = { ...(state.reelOverlays[reel.id] || {}), ...reel };
+}
+
+export const loadReelComments = createAsyncThunk(
+  'feed/loadReelComments',
+  async (reelId, { getState, rejectWithValue }) => {
+    try {
+      const data = await feedApi.listReelComments(reelId, getToken(getState));
+      return { reelId, comments: data.comments || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const loadReelLikers = createAsyncThunk(
+  'feed/loadReelLikers',
+  async (reelId, { getState, rejectWithValue }) => {
+    try {
+      const data = await feedApi.listReelLikers(reelId, getToken(getState));
+      return { reelId, users: data.users || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const loadReelSharers = createAsyncThunk(
+  'feed/loadReelSharers',
+  async (reelId, { getState, rejectWithValue }) => {
+    try {
+      const data = await feedApi.listReelSharers(reelId, getToken(getState));
+      return { reelId, shares: data.shares || [] };
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const addReelComment = createAsyncThunk(
+  'feed/addReelComment',
+  async ({ reelId, content }, { getState, rejectWithValue }) => {
+    try {
+      return await feedApi.addReelComment(reelId, content, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const shareReel = createAsyncThunk(
+  'feed/shareReel',
+  async (reelId, { getState, rejectWithValue }) => {
+    try {
+      return await feedApi.shareReel(reelId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const deleteReel = createAsyncThunk(
+  'feed/deleteReel',
+  async (reelId, { getState, rejectWithValue }) => {
+    try {
+      await feedApi.deleteReel(reelId, getToken(getState));
+      return { reelId };
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -143,6 +306,63 @@ const feedSlice = createSlice({
       state.error = null;
       state.info = null;
     },
+    userProfileUpdated(state, action) {
+      const user = action.payload?.user;
+      if (!user?.id) return;
+      state.items = state.items.map((item) => {
+        if (item.itemType === 'post' && item.post) {
+          return {
+            ...item,
+            post: { ...item.post, author: withUpdatedUser(item.post.author, user) },
+          };
+        }
+        if (item.itemType === 'share' && item.share) {
+          const share = {
+            ...item.share,
+            sharer: withUpdatedUser(item.share.sharer, user),
+          };
+          if (share.post) {
+            share.post = {
+              ...share.post,
+              author: withUpdatedUser(share.post.author, user),
+            };
+          }
+          return { ...item, share };
+        }
+        if (item.reel) {
+          return {
+            ...item,
+            reel: { ...item.reel, author: withUpdatedUser(item.reel.author, user) },
+          };
+        }
+        return item;
+      });
+      state.profilePosts = state.profilePosts.map((post) => ({
+        ...post,
+        author: withUpdatedUser(post.author, user),
+      }));
+      Object.keys(state.commentsByPost).forEach((postId) => {
+        state.commentsByPost[postId] = (state.commentsByPost[postId] || []).map(
+          (comment) => ({
+            ...comment,
+            author: withUpdatedUser(comment.author, user),
+          }),
+        );
+      });
+      state.likersByPost = state.likersByPost || {};
+      Object.keys(state.likersByPost).forEach((postId) => {
+        state.likersByPost[postId] = (state.likersByPost[postId] || []).map((person) =>
+          withUpdatedUser(person, user),
+        );
+      });
+      state.sharersByPost = state.sharersByPost || {};
+      Object.keys(state.sharersByPost).forEach((postId) => {
+        state.sharersByPost[postId] = (state.sharersByPost[postId] || []).map((share) => ({
+          ...share,
+          user: withUpdatedUser(share.user, user),
+        }));
+      });
+    },
     feedItemReceived(state, action) {
       const payload = action.payload;
       if (!payload) return;
@@ -152,6 +372,31 @@ const feedSlice = createSlice({
         );
         if (!exists) {
           state.items = [{ itemType: 'post', post: payload.post }, ...state.items];
+        }
+      }
+      if (payload.itemType === 'share' && payload.share) {
+        const exists = state.items.some(
+          (i) => i.itemType === 'share' && i.share?.id === payload.share.id,
+        );
+        if (!exists) {
+          state.items = [
+            { itemType: 'share', share: payload.share },
+            ...state.items,
+          ];
+        }
+        const original = payload.share.post;
+        if (original) {
+          patchStoredPost(state, original.id, (post) => ({
+            ...post,
+            shareCount: original.shareCount ?? post.shareCount,
+            viewerHasShared: original.viewerHasShared ?? post.viewerHasShared,
+          }));
+        }
+      }
+      if (payload.itemType === 'post' && payload.post?.authorId === state.profileUserId) {
+        const exists = state.profilePosts.some((post) => post.id === payload.post.id);
+        if (!exists) {
+          state.profilePosts = [payload.post, ...state.profilePosts];
         }
       }
       if (payload.itemType === 'reel' && payload.reel) {
@@ -166,20 +411,98 @@ const feedSlice = createSlice({
     reactionUpdated(state, action) {
       const payload = action.payload;
       if (!payload?.postId) return;
-      state.items = state.items.map((item) => {
-        if (item.itemType !== 'post' || item.post?.id !== payload.postId) return item;
+      patchStoredPost(state, payload.postId, (post) => {
+        const likes = payload.likes ?? post.likes;
+        const dislikes = payload.dislikes ?? post.dislikes;
+        const currentUserId = payload.currentUserId;
         return {
-          ...item,
-          post: {
-            ...item.post,
-            likeCount: payload.likeCount,
-            dislikeCount: payload.dislikeCount,
-            commentCount: payload.commentCount,
-            likes: payload.likes,
-            dislikes: payload.dislikes,
-          },
+          ...post,
+          likeCount: payload.likeCount,
+          dislikeCount: payload.dislikeCount,
+          commentCount: payload.commentCount ?? post.commentCount,
+          likes,
+          dislikes,
+          viewerReaction: currentUserId
+            ? likes?.includes(currentUserId)
+              ? 'like'
+              : dislikes?.includes(currentUserId)
+                ? 'dislike'
+                : null
+            : post.viewerReaction,
         };
       });
+    },
+    commentReceived(state, action) {
+      const { postId, comment, commentCount } = action.payload || {};
+      if (!postId || !comment?.id) return;
+      const existing = state.commentsByPost[postId];
+      if (existing && !existing.some((item) => item.id === comment.id)) {
+        state.commentsByPost[postId] = [...existing, comment];
+      }
+      patchStoredPost(state, postId, (post) => ({
+        ...post,
+        commentCount: commentCount ?? post.commentCount,
+      }));
+    },
+    postDeleted(state, action) {
+      const postId = action.payload?.postId;
+      if (!postId) return;
+      removeStoredPost(state, postId);
+    },
+    reelEngagementUpdated(state, action) {
+      const { reelId, likeCount, commentCount, shareCount, likes, currentUserId, sharerId } =
+        action.payload || {};
+      if (!reelId) return;
+      const patch = (reel) => ({
+        ...reel,
+        likeCount: likeCount ?? reel.likeCount,
+        commentCount: commentCount ?? reel.commentCount,
+        shareCount: shareCount ?? reel.shareCount,
+        likes: likes ?? reel.likes,
+        viewerHasLiked: currentUserId
+          ? (likes || reel.likes || []).includes(currentUserId)
+          : reel.viewerHasLiked,
+        viewerHasShared:
+          sharerId && sharerId === currentUserId ? true : reel.viewerHasShared,
+      });
+      state.items = state.items.map((item) =>
+        item.itemType === 'reel' && item.reel?.id === reelId
+          ? { ...item, reel: patch(item.reel) }
+          : item,
+      );
+      state.reelOverlays = state.reelOverlays || {};
+      state.reelOverlays[reelId] = patch({
+        id: reelId,
+        ...(state.reelOverlays[reelId] || {}),
+      });
+    },
+    reelDeleted(state, action) {
+      const reelId = action.payload?.reelId;
+      if (!reelId) return;
+      state.items = state.items.filter(
+        (item) => !(item.itemType === 'reel' && item.reel?.id === reelId),
+      );
+      if (state.reelOverlays) delete state.reelOverlays[reelId];
+    },
+    reelCommentReceived(state, action) {
+      const { reelId, comment, commentCount } = action.payload || {};
+      if (!reelId || !comment?.id) return;
+      state.commentsByReel = state.commentsByReel || {};
+      const existing = state.commentsByReel[reelId];
+      if (existing && !existing.some((item) => item.id === comment.id)) {
+        state.commentsByReel[reelId] = [...existing, comment];
+      }
+      state.items = state.items.map((item) =>
+        item.itemType === 'reel' && item.reel?.id === reelId
+          ? { ...item, reel: { ...item.reel, commentCount: commentCount ?? item.reel.commentCount } }
+          : item,
+      );
+      state.reelOverlays = state.reelOverlays || {};
+      state.reelOverlays[reelId] = {
+        ...(state.reelOverlays[reelId] || {}),
+        id: reelId,
+        commentCount: commentCount ?? state.reelOverlays[reelId]?.commentCount,
+      };
     },
   },
   extraReducers: (builder) => {
@@ -212,6 +535,12 @@ const feedSlice = createSlice({
               (i) => !(i.itemType === 'post' && i.post?.id === post.id),
             ),
           ];
+          if (post.authorId === state.profileUserId) {
+            state.profilePosts = [
+              post,
+              ...state.profilePosts.filter((item) => item.id !== post.id),
+            ];
+          }
         }
       })
       .addCase(createPost.rejected, (state, action) => {
@@ -235,29 +564,82 @@ const feedSlice = createSlice({
           action.payload?.message || action.payload || 'Failed to create reel';
       })
       .addCase(likePost.fulfilled, (state, action) => {
+        state.error = null;
+        state.info = action.payload?.message || 'Post liked.';
         const post = action.payload.post;
-        state.items = state.items.map((item) =>
-          item.itemType === 'post' && item.post?.id === post.id
-            ? { ...item, post }
-            : item,
-        );
+        if (post) patchStoredPost(state, post.id, () => post);
+      })
+      .addCase(likePost.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to like post';
       })
       .addCase(dislikePost.fulfilled, (state, action) => {
         const post = action.payload.post;
-        state.items = state.items.map((item) =>
-          item.itemType === 'post' && item.post?.id === post.id
-            ? { ...item, post }
-            : item,
-        );
+        if (post) patchStoredPost(state, post.id, () => post);
+      })
+      .addCase(sharePost.fulfilled, (state, action) => {
+        state.info = action.payload.message;
+        const share = action.payload.share;
+        if (share && !action.payload.duplicate) {
+          const exists = state.items.some(
+            (item) => item.itemType === 'share' && item.share?.id === share.id,
+          );
+          if (!exists) {
+            state.items = [{ itemType: 'share', share }, ...state.items];
+          }
+        }
+        const original = share?.post;
+        if (original) patchStoredPost(state, original.id, () => original);
+      })
+      .addCase(sharePost.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to share post';
       })
       .addCase(deletePost.fulfilled, (state, action) => {
-        state.items = state.items.filter(
-          (item) => !(item.itemType === 'post' && item.post?.id === action.payload.postId),
-        );
+        removeStoredPost(state, action.payload.postId);
         state.info = 'Post deleted.';
+      })
+      .addCase(deleteReel.fulfilled, (state, action) => {
+        const reelId = action.payload.reelId;
+        state.items = state.items.filter(
+          (item) => !(item.itemType === 'reel' && item.reel?.id === reelId),
+        );
+        if (state.reelOverlays) delete state.reelOverlays[reelId];
+        state.info = 'Reel deleted.';
+      })
+      .addCase(loadAuthorPosts.pending, (state, action) => {
+        state.profileStatus = 'loading';
+        if (state.profileUserId !== action.meta.arg) {
+          state.profilePosts = [];
+        }
+      })
+      .addCase(loadAuthorPosts.fulfilled, (state, action) => {
+        state.profileStatus = 'succeeded';
+        state.profileUserId = action.payload.userId;
+        state.profilePosts = action.payload.posts;
+      })
+      .addCase(loadAuthorPosts.rejected, (state, action) => {
+        state.profileStatus = 'failed';
+        state.error = action.payload || 'Failed to load posts';
+      })
+      .addCase(ensurePost.fulfilled, (state, action) => {
+        const post = action.payload.post;
+        if (!post) return;
+        const exists = state.items.some(
+          (item) =>
+            (item.itemType === 'post' && item.post?.id === post.id) ||
+            (item.itemType === 'share' && item.share?.post?.id === post.id),
+        );
+        if (!exists) {
+          state.items = [{ itemType: 'post', post }, ...state.items];
+        }
       })
       .addCase(loadComments.fulfilled, (state, action) => {
         state.commentsByPost[action.payload.postId] = action.payload.comments;
+      })
+      .addCase(loadPostLikers.fulfilled, (state, action) => {
+        state.likersByPost[action.payload.postId] = action.payload.users;
+      })
+      .addCase(loadPostSharers.fulfilled, (state, action) => {
+        state.sharersByPost[action.payload.postId] = action.payload.shares;
       })
       .addCase(addComment.fulfilled, (state, action) => {
         state.error = null;
@@ -265,38 +647,80 @@ const feedSlice = createSlice({
           state.info = action.payload.message;
         }
         const { comment, post } = action.payload;
-        const list = state.commentsByPost[post.id] || [];
-        state.commentsByPost[post.id] = [...list, comment];
-        state.items = state.items.map((item) =>
-          item.itemType === 'post' && item.post?.id === post.id
-            ? { ...item, post }
-            : item,
-        );
+        if (post) patchStoredPost(state, post.id, () => post);
+        if (comment?.id && post?.id) {
+          const list = state.commentsByPost[post.id] || [];
+          if (!list.some((item) => item.id === comment.id)) {
+            state.commentsByPost[post.id] = [...list, comment];
+          }
+        }
       })
       .addCase(addComment.rejected, (state, action) => {
         state.error =
           action.payload?.message || action.payload || 'Failed to add comment';
       })
-      .addCase(reportPost.fulfilled, (state, action) => {
-        state.info = action.payload.message;
-        if (action.payload.moderation?.hidden) {
-          const postId = action.meta.arg.postId;
-          state.items = state.items.filter(
-            (item) => !(item.itemType === 'post' && item.post?.id === postId),
-          );
-        }
-      })
       .addCase(likeReel.fulfilled, (state, action) => {
         const reel = action.payload.reel;
+        if (!reel) return;
         state.items = state.items.map((item) =>
           item.itemType === 'reel' && item.reel?.id === reel.id
             ? { ...item, reel }
             : item,
         );
+        mergeReelOverlay(state, reel);
+      })
+      .addCase(loadReelComments.fulfilled, (state, action) => {
+        state.commentsByReel = state.commentsByReel || {};
+        state.commentsByReel[action.payload.reelId] = action.payload.comments;
+      })
+      .addCase(loadReelLikers.fulfilled, (state, action) => {
+        state.likersByReel = state.likersByReel || {};
+        state.likersByReel[action.payload.reelId] = action.payload.users;
+      })
+      .addCase(loadReelSharers.fulfilled, (state, action) => {
+        state.sharersByReel = state.sharersByReel || {};
+        state.sharersByReel[action.payload.reelId] = action.payload.shares;
+      })
+      .addCase(addReelComment.fulfilled, (state, action) => {
+        const { comment, reel } = action.payload || {};
+        if (reel) {
+          state.items = state.items.map((item) =>
+            item.itemType === 'reel' && item.reel?.id === reel.id
+              ? { ...item, reel }
+              : item,
+          );
+          mergeReelOverlay(state, reel);
+        }
+        if (comment?.id && reel?.id) {
+          state.commentsByReel = state.commentsByReel || {};
+          const list = state.commentsByReel[reel.id] || [];
+          if (!list.some((item) => item.id === comment.id)) {
+            state.commentsByReel[reel.id] = [...list, comment];
+          }
+        }
+      })
+      .addCase(shareReel.fulfilled, (state, action) => {
+        const reel = action.payload?.reel;
+        if (!reel) return;
+        state.items = state.items.map((item) =>
+          item.itemType === 'reel' && item.reel?.id === reel.id
+            ? { ...item, reel }
+            : item,
+        );
+        mergeReelOverlay(state, reel);
       });
   },
 });
 
-export const { clearFeedMessages, feedItemReceived, reactionUpdated } =
-  feedSlice.actions;
+export const {
+  clearFeedMessages,
+  feedItemReceived,
+  reactionUpdated,
+  commentReceived,
+  postDeleted,
+  reelEngagementUpdated,
+  reelCommentReceived,
+  reelDeleted,
+  userProfileUpdated: feedUserUpdated,
+} = feedSlice.actions;
 export default feedSlice.reducer;

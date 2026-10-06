@@ -2,11 +2,13 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { NotificationsService } from '../notifications/notifications.service';
+import { Story } from '../stories/schemas/story.schema';
 import { UsersService } from '../users/users.service';
 import { FriendsService } from './friends.service';
 import { Follow } from './schemas/follow.schema';
@@ -43,7 +45,9 @@ describe('FriendsService', () => {
   };
   let notificationsService: {
     createNotification: jest.Mock;
+    removeFriendshipPairNotifications: jest.Mock;
   };
+  let storyModel: { updateMany: jest.Mock };
 
   beforeEach(async () => {
     friendRequestModel = {
@@ -84,6 +88,10 @@ describe('FriendsService', () => {
     notificationsService = {
       createNotification: jest.fn().mockResolvedValue({ id: 'n1' }),
       markIncomingFriendRequestHandled: jest.fn().mockResolvedValue(undefined),
+      removeFriendshipPairNotifications: jest.fn().mockResolvedValue(undefined),
+    };
+    storyModel = {
+      updateMany: jest.fn().mockReturnValue({ exec: jest.fn().mockResolvedValue({}) }),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -91,6 +99,7 @@ describe('FriendsService', () => {
         FriendsService,
         { provide: getModelToken(FriendRequest.name), useValue: friendRequestModel },
         { provide: getModelToken(Follow.name), useValue: followModel },
+        { provide: getModelToken(Story.name), useValue: storyModel },
         { provide: UsersService, useValue: usersService },
         { provide: NotificationsService, useValue: notificationsService },
       ],
@@ -232,6 +241,40 @@ describe('FriendsService', () => {
   it('does not notify on unfollow', async () => {
     await service.unfollow(senderId, receiverId);
     expect(notificationsService.createNotification).not.toHaveBeenCalled();
+  });
+
+  it('removes an accepted friendship without deleting follows', async () => {
+    const friendship = {
+      _id: new Types.ObjectId(),
+      senderId: new Types.ObjectId(senderId),
+      receiverId: new Types.ObjectId(receiverId),
+      status: FriendRequestStatus.ACCEPTED,
+    };
+    friendRequestModel.findOne.mockReturnValueOnce({
+      exec: jest.fn().mockResolvedValue(friendship),
+    });
+
+    const result = await service.unfriend(senderId, receiverId);
+
+    expect(result.message).toBe('Friend removed.');
+    expect(friendRequestModel.deleteOne).toHaveBeenCalledWith({
+      _id: friendship._id,
+    });
+    expect(notificationsService.removeFriendshipPairNotifications).toHaveBeenCalledWith(
+      senderId,
+      receiverId,
+    );
+    expect(storyModel.updateMany).toHaveBeenCalledTimes(2);
+    expect(followModel.deleteOne).not.toHaveBeenCalled();
+  });
+
+  it('rejects unfriend when no friendship exists', async () => {
+    friendRequestModel.findOne.mockReturnValueOnce({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+    await expect(service.unfriend(senderId, receiverId)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 
   it('rejects self follow', async () => {

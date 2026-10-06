@@ -1,6 +1,7 @@
 import { Menu, UsersRound, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../theme/ThemeToggle';
 
 const navLinks = [
   { href: '#home', label: 'Home' },
@@ -59,6 +60,7 @@ function LandingNavbar({ isAuthenticated }) {
         </nav>
 
         <div className="hidden items-center gap-3 md:flex">
+          <ThemeToggle />
           {isAuthenticated ? (
             <Link to="/app" className="fb-btn-primary text-sm">
               Open FriendsBook
@@ -75,9 +77,11 @@ function LandingNavbar({ isAuthenticated }) {
           )}
         </div>
 
+        <div className="flex items-center gap-2 md:hidden">
+          <ThemeToggle />
         <button
           type="button"
-          className="fb-icon-btn inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white/80 text-[var(--fb-navy)] md:hidden"
+          className="fb-icon-btn inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white/80 text-[var(--fb-navy)]"
           aria-expanded={open}
           aria-controls="mobile-nav"
           aria-label={open ? 'Close menu' : 'Open menu'}
@@ -85,6 +89,7 @@ function LandingNavbar({ isAuthenticated }) {
         >
           {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
+        </div>
       </div>
 
       <div

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Post,
@@ -13,6 +14,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CreateCommentDto } from '../posts/dto/create-comment.dto';
 import { ReelsService } from './reels.service';
 
 @Controller('reels')
@@ -66,11 +68,52 @@ export class ReelsController {
     return this.reelsService.likeReel(req.user.userId, id);
   }
 
-  @Post(':id/view')
-  view(
+  @Get(':id/likes')
+  listLikers(
     @Req() req: { user: { userId: string } },
     @Param('id') id: string,
   ) {
-    return this.reelsService.viewReel(req.user.userId, id);
+    return this.reelsService.listLikers(req.user.userId, id);
+  }
+
+  @Get(':id/shares')
+  listSharers(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.reelsService.listSharers(req.user.userId, id);
+  }
+
+  @Post(':id/share')
+  share(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.reelsService.shareReel(req.user.userId, id);
+  }
+
+  @Get(':id/comments')
+  listComments(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.reelsService.listComments(req.user.userId, id);
+  }
+
+  @Post(':id/comments')
+  addComment(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+    @Body() dto: CreateCommentDto,
+  ) {
+    return this.reelsService.addComment(req.user.userId, id, dto.content);
+  }
+
+  @Delete(':id')
+  remove(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.reelsService.deleteReel(req.user.userId, id);
   }
 }

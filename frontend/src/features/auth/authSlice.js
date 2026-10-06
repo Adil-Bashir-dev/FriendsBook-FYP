@@ -133,6 +133,12 @@ const authSlice = createSlice({
       state.pendingEmail = action.payload.email;
       state.otpPurpose = action.payload.purpose;
     },
+    userProfileUpdated(state, action) {
+      const next = action.payload?.user;
+      if (!next?.id || state.user?.id !== next.id) return;
+      state.user = { ...state.user, ...next };
+      localStorage.setItem('fb_user', JSON.stringify(state.user));
+    },
     setSessionFromGoogle(state, action) {
       state.accessToken = action.payload.accessToken;
       state.refreshToken = action.payload.refreshToken;
@@ -219,6 +225,10 @@ const authSlice = createSlice({
   },
 });
 
-export const { clearAuthMessages, setPendingEmail, setSessionFromGoogle } =
-  authSlice.actions;
+export const {
+  clearAuthMessages,
+  setPendingEmail,
+  setSessionFromGoogle,
+  userProfileUpdated: authUserUpdated,
+} = authSlice.actions;
 export default authSlice.reducer;

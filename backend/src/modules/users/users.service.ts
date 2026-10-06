@@ -1,6 +1,16 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import * as bcrypt from 'bcrypt';
 import { Model, Types } from 'mongoose';
+import {
+  isStrongPassword,
+  PASSWORD_RULE_MESSAGE,
+} from '../../common/utils/password.util';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { User, UserDocument } from './schemas/user.schema';
 
@@ -81,6 +91,38 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
     return user;
+  }
+
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string,
+  ) {
+    if (newPassword !== confirmPassword) {
+      throw new BadRequestException('New password and confirmation do not match.');
+    }
+    if (!isStrongPassword(newPassword)) {
+      throw new BadRequestException(PASSWORD_RULE_MESSAGE);
+    }
+    const user = await this.findById(userId);
+    if (!user || !user.isActive) {
+      throw new NotFoundException('User not found');
+    }
+    if (!user.passwordHash) {
+      throw new BadRequestException(
+        'This account uses Google sign-in and does not have a password to change.',
+      );
+    }
+    const matches = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!matches) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    user.failedLoginAttempts = 0;
+    user.lockUntil = undefined;
+    await user.save();
+    return { message: 'Password updated.' };
   }
 
   toPublicUser(user: UserDocument) {

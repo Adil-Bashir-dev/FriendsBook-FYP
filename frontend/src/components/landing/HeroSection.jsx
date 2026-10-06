@@ -59,7 +59,7 @@ function HeroSection({ isAuthenticated, userName }) {
                     key={letter}
                     className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-semibold text-white ring-2 ring-white"
                     style={{
-                      background: ['#2563eb', '#6366f1', '#7c3aed'][i],
+                      background: ['#7c3aed', '#d946ef', '#0891b2'][i],
                     }}
                   >
                     {letter}

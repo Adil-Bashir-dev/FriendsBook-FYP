@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { storiesApi } from '../../services/api';
+import { withUpdatedUser } from '../../utils/patchUser';
 
 const initialState = {
   rings: [],
@@ -267,6 +268,38 @@ export const openLikedStory = createAsyncThunk(
   },
 );
 
+export const openAuthorStory = createAsyncThunk(
+  'stories/openAuthor',
+  async (authorId, { getState, dispatch }) => {
+    const target = String(authorId || '');
+    if (!target) return { opened: false, rings: null };
+    let rings = getState().stories.rings || [];
+    let synced = false;
+    try {
+      const listed = await storiesApi.list(getToken(getState));
+      if (Array.isArray(listed?.rings)) {
+        rings = listed.rings;
+        synced = true;
+      }
+    } catch {
+      // Keep the stories already loaded when the list cannot be reached.
+    }
+    const ring = rings.find(
+      (item) => String(item.authorId) === target && (item.stories || []).length > 0,
+    );
+    if (!ring) return { opened: false, rings: synced ? rings : null };
+    const stories = ring.stories || [];
+    const unseenIndex = stories.findIndex((story) => story.viewerHasViewed !== true);
+    dispatch(
+      openStoryViewer({
+        ring,
+        index: unseenIndex >= 0 ? unseenIndex : 0,
+      }),
+    );
+    return { opened: true, rings: synced ? rings : null };
+  },
+);
+
 export const loadStoryViewers = createAsyncThunk(
   'stories/viewers',
   async (storyId, { getState, rejectWithValue }) => {
@@ -282,6 +315,28 @@ const storiesSlice = createSlice({
   name: 'stories',
   initialState,
   reducers: {
+    userProfileUpdated(state, action) {
+      const user = action.payload?.user;
+      if (!user?.id) return;
+      const patchRing = (ring) => ({
+        ...ring,
+        author: withUpdatedUser(ring.author, user),
+        stories: (ring.stories || []).map((story) => ({
+          ...story,
+          author: withUpdatedUser(story.author, user),
+        })),
+      });
+      state.rings = state.rings.map(patchRing);
+      if (state.viewer?.ring) {
+        state.viewer.ring = patchRing(state.viewer.ring);
+      }
+      if (Array.isArray(state.viewersList)) {
+        state.viewersList = state.viewersList.map((item) => ({
+          ...item,
+          user: withUpdatedUser(item.user, user),
+        }));
+      }
+    },
     clearStoriesMessages(state) {
       state.error = null;
       state.info = null;
@@ -336,6 +391,20 @@ const storiesSlice = createSlice({
     storyDeleted(state, action) {
       removeStoryFromState(state, action.payload?.storyId);
     },
+    storiesAccessRevoked(state, action) {
+      const otherId = String(action.payload || '');
+      state.rings = state.rings.filter((ring) => String(ring.authorId) !== otherId);
+      if (String(state.viewer?.ring?.authorId) === otherId) {
+        state.viewer = null;
+        state.viewersList = null;
+        return;
+      }
+      if (Array.isArray(state.viewersList)) {
+        state.viewersList = state.viewersList.filter(
+          (viewer) => String(viewer.userId) !== otherId,
+        );
+      }
+    },
     storyReceived(state, action) {
       const incoming = action.payload?.story;
       if (!incoming || incoming.status !== 'PUBLISHED') return;
@@ -385,7 +454,8 @@ const storiesSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(loadStories.pending, (state) => {
+      .addCase(loadStories.pending, (state, action) => {
+        if (action.meta.arg === 'silent') return;
         state.status = 'loading';
         state.error = null;
       })
@@ -394,8 +464,14 @@ const storiesSlice = createSlice({
         state.rings = action.payload.rings || [];
       })
       .addCase(loadStories.rejected, (state, action) => {
+        if (action.meta.arg === 'silent' && state.rings.length > 0) return;
         state.status = 'failed';
         state.error = action.payload || 'Failed to load stories';
+      })
+      .addCase(openAuthorStory.fulfilled, (state, action) => {
+        if (!Array.isArray(action.payload?.rings)) return;
+        state.status = 'succeeded';
+        state.rings = action.payload.rings;
       })
       .addCase(createStory.pending, (state) => {
         state.createStatus = 'loading';
@@ -516,10 +592,12 @@ const storiesSlice = createSlice({
 });
 
 export const {
+  userProfileUpdated: storiesUserUpdated,
   clearStoriesMessages,
   storyViewUpdated,
   storyLiked,
   storyDeleted,
+  storiesAccessRevoked,
   storyReceived,
   openStoryViewer,
   closeStoryViewer,

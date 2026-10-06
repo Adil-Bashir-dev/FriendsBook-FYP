@@ -14,7 +14,6 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CreateCommentDto } from './dto/create-comment.dto';
-import { ReportPostDto } from './dto/report-post.dto';
 import { PostsService } from './posts.service';
 
 @Controller('posts')
@@ -33,6 +32,7 @@ export class PostsController {
     @Req() req: { user: { userId: string } },
     @Body('content') content: string,
     @Body('durationSeconds') durationSeconds: string | undefined,
+    @Body('backgroundColor') backgroundColor: string | undefined,
     @UploadedFiles() files: Express.Multer.File[],
   ) {
     const duration =
@@ -44,7 +44,24 @@ export class PostsController {
       content ?? '',
       files || [],
       Number.isFinite(duration) ? duration : undefined,
+      backgroundColor,
     );
+  }
+
+  @Get('author/:userId')
+  listAuthor(
+    @Req() req: { user: { userId: string } },
+    @Param('userId') userId: string,
+  ) {
+    return this.postsService.listAuthorPosts(req.user.userId, userId);
+  }
+
+  @Get(':id')
+  getOne(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.postsService.getPost(req.user.userId, id);
   }
 
   @Delete(':id')
@@ -53,6 +70,14 @@ export class PostsController {
     @Param('id') id: string,
   ) {
     return this.postsService.softDeletePost(req.user.userId, id);
+  }
+
+  @Post(':id/share')
+  share(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.postsService.sharePost(req.user.userId, id);
   }
 
   @Post(':id/like')
@@ -71,6 +96,22 @@ export class PostsController {
     return this.postsService.dislikePost(req.user.userId, id);
   }
 
+  @Get(':id/likes')
+  listLikers(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.postsService.listLikers(req.user.userId, id);
+  }
+
+  @Get(':id/shares')
+  listSharers(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.postsService.listSharers(req.user.userId, id);
+  }
+
   @Get(':id/comments')
   listComments(@Param('id') id: string) {
     return this.postsService.listComments(id);
@@ -83,14 +124,5 @@ export class PostsController {
     @Body() dto: CreateCommentDto,
   ) {
     return this.postsService.addComment(req.user.userId, id, dto.content);
-  }
-
-  @Post(':id/report')
-  report(
-    @Req() req: { user: { userId: string } },
-    @Param('id') id: string,
-    @Body() dto: ReportPostDto,
-  ) {
-    return this.postsService.reportPost(req.user.userId, id, dto.reason);
   }
 }

@@ -1,16 +1,20 @@
 import { Link } from 'react-router-dom';
 import '../components/landing/landing.css';
+import ThemeToggle from '../components/theme/ThemeToggle';
 
 function PrivacyPage() {
   return (
     <div className="fb-landing min-h-screen">
       <main className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
-        <Link
-          to="/"
-          className="fb-brand text-sm font-semibold text-[var(--fb-navy)]"
-        >
-          ← FriendsBook
-        </Link>
+        <div className="flex items-center justify-between gap-3">
+          <Link
+            to="/"
+            className="fb-brand text-sm font-semibold text-[var(--fb-navy)]"
+          >
+            ← FriendsBook
+          </Link>
+          <ThemeToggle />
+        </div>
         <h1 className="mt-6 text-3xl font-bold text-[var(--fb-navy)]">
           Privacy
         </h1>

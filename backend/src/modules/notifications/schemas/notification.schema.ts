@@ -11,6 +11,7 @@ export enum NotificationType {
   LIKE = 'like',
   DISLIKE = 'dislike',
   COMMENT = 'comment',
+  SHARE = 'share',
   MESSAGE = 'message',
 }
 
@@ -31,6 +32,10 @@ export class Notification {
 
   @Prop({ type: Types.ObjectId, required: false })
   referenceId?: Types.ObjectId;
+
+  /** Optional related id, such as the comment that produced this notification. */
+  @Prop({ type: Types.ObjectId, required: false })
+  contextId?: Types.ObjectId;
 
   @Prop({ required: true })
   message!: string;
