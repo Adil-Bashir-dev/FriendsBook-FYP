@@ -160,12 +160,12 @@ textarea:disabled,
   background-image: url('/friendsbook-auth-bg.jpg');
   background-position: center;
   background-size: cover;
-  opacity: 0.34;
-  filter: saturate(0.8);
+  opacity: 0.78;
+  filter: saturate(0.9);
 }
 
 .auth-scene-tint {
-  background: color-mix(in srgb, var(--fb-bg) 62%, transparent);
+  background: color-mix(in srgb, var(--fb-bg) 40%, transparent);
 }
 
 [data-theme='dark'] .auth-scene-bg {
@@ -175,6 +175,16 @@ textarea:disabled,
 
 [data-theme='dark'] .auth-scene-tint {
   background: color-mix(in srgb, #050208 58%, transparent);
+}
+
+.auth-card {
+  background: color-mix(in srgb, var(--fb-surface) 28%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+[data-theme='dark'] .auth-card {
+  background: color-mix(in srgb, var(--fb-surface) 46%, transparent);
+  backdrop-filter: blur(6px);
 }
 
 .fb-text-post {

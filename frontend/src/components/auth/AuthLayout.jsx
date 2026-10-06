@@ -6,7 +6,7 @@ function AuthLayout({ title, subtitle, children }) {
     <main className="auth-scene flex min-h-screen items-center justify-center px-4 py-10">
       <div className="auth-scene-bg" aria-hidden="true" />
       <div className="auth-scene-tint" aria-hidden="true" />
-      <section className="relative z-10 w-full max-w-md rounded-2xl bg-white/90 p-8 shadow-sm ring-1 ring-slate-200">
+      <section className="auth-card relative z-10 w-full max-w-md rounded-2xl p-8 shadow-sm ring-1 ring-slate-200">
         <div className="absolute right-4 top-4">
           <ThemeToggle />
         </div>
