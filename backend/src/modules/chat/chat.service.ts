@@ -135,30 +135,19 @@ export class ChatService implements OnModuleInit {
       .sort({ updatedAt: -1 })
       .exec();
 
-    const friendIds = new Set(await this.friendsService.getFriendIds(userId));
-    const visible = conversations.filter((conversation) => {
-      const otherId = this.otherParticipantIdOf(conversation, userId);
-      return !!otherId && friendIds.has(otherId);
-    });
     const items = await Promise.all(
-      visible.map((c) => this.toConversationDto(c, userId)),
+      conversations.map((c) => this.toConversationDto(c, userId)),
     );
     return { conversations: items };
   }
 
-  /** People search inside Messages: accepted friends only, matched by name as typed. */
+  /** People search inside Messages: any active registered user, matched by name or email. */
   async searchFriends(userId: string, query: string) {
     const trimmed = (query || '').trim();
     if (!trimmed) return { users: [] };
 
-    const friendIds = await this.friendsService.getFriendIds(userId);
-    const friends = await this.usersService.findByIds(friendIds);
-    const needle = trimmed.toLowerCase();
-    const users = friends
-      .filter((user) => (user.fullName || '').toLowerCase().includes(needle))
-      .slice(0, 20)
-      .map((user) => this.usersService.toPublicUser(user));
-    return { users };
+    const users = await this.usersService.searchByNameOrEmail(trimmed, userId, 20);
+    return { users: users.map((user) => this.usersService.toPublicUser(user)) };
   }
 
   async getOrCreateConversation(userId: string, friendId: string) {
@@ -168,11 +157,7 @@ export class ChatService implements OnModuleInit {
     if (userId === friendId) {
       throw new BadRequestException('You cannot chat with yourself.');
     }
-    if (!(await this.friendsService.areFriends(userId, friendId))) {
-      throw new ForbiddenException(
-        'You can only chat with connected friends.',
-      );
-    }
+    await this.requireRegisteredUser(friendId);
 
     const conversation = await this.findOrCreateConversationDoc(
       userId,
@@ -188,11 +173,10 @@ export class ChatService implements OnModuleInit {
     conversationId: string,
     opts: { before?: string; limit?: number } = {},
   ) {
-    const conversation = await this.requireParticipant(
+    const conversation =     await this.requireParticipant(
       userId,
       conversationId,
     );
-    await this.assertAcceptedFriends(userId, conversation);
     const limit = Math.min(Math.max(opts.limit ?? 30, 1), 50);
     const filter: Record<string, unknown> = {
       conversationId: conversation._id,
@@ -376,25 +360,15 @@ export class ChatService implements OnModuleInit {
     let recipientId: string;
 
     if (input.conversationId) {
-      conversation = await this.requireParticipant(
+      conversation =       await this.requireParticipant(
         input.senderId,
         input.conversationId,
       );
-      await this.assertAcceptedFriends(input.senderId, conversation);
       recipientId = conversation.participants
         .map((p) => p.toString())
         .find((id) => id !== input.senderId)!;
     } else if (input.recipientId) {
-      if (
-        !(await this.friendsService.areFriends(
-          input.senderId,
-          input.recipientId,
-        ))
-      ) {
-        throw new ForbiddenException(
-          'You can only chat with connected friends.',
-        );
-      }
+      await this.requireRegisteredUser(input.recipientId);
       conversation = await this.findOrCreateConversationDoc(
         input.senderId,
         input.recipientId,
@@ -493,7 +467,6 @@ export class ChatService implements OnModuleInit {
     upToMessageId?: string,
   ) {
     const conversation = await this.requireParticipant(userId, conversationId);
-    await this.assertAcceptedFriends(userId, conversation);
     const otherId = conversation.participants
       .map((p) => p.toString())
       .find((id) => id !== userId)!;
@@ -573,7 +546,6 @@ export class ChatService implements OnModuleInit {
 
   async getOtherParticipantId(userId: string, conversationId: string) {
     const conversation = await this.requireParticipant(userId, conversationId);
-    await this.assertAcceptedFriends(userId, conversation);
     return this.otherParticipantIdOf(conversation, userId)!;
   }
 
@@ -586,17 +558,15 @@ export class ChatService implements OnModuleInit {
       .find((id) => id !== userId);
   }
 
-  /** Accepted friend request only. Following does not grant chat. */
-  private async assertAcceptedFriends(
-    userId: string,
-    conversation: ConversationDocument,
-  ) {
-    const otherId = this.otherParticipantIdOf(conversation, userId);
-    if (!otherId || !(await this.friendsService.areFriends(userId, otherId))) {
-      throw new ForbiddenException(
-        'You can only chat with connected friends.',
-      );
+  private async requireRegisteredUser(userId: string) {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user id.');
     }
+    const user = await this.usersService.findById(userId);
+    if (!user || user.isActive === false) {
+      throw new NotFoundException('User not found.');
+    }
+    return user;
   }
 
   async emitPresenceToFriends(userId: string, status: 'online' | 'offline') {
@@ -862,11 +832,10 @@ export class ChatService implements OnModuleInit {
     if (!message || message.deletedAt) {
       throw new NotFoundException('Message not found.');
     }
-    const conversation = await this.requireParticipant(
+    const conversation =     await this.requireParticipant(
       userId,
       message.conversationId.toString(),
     );
-    await this.assertAcceptedFriends(userId, conversation);
     if (message.senderId.toString() !== userId) {
       throw new ForbiddenException('You can only change your own messages.');
     }

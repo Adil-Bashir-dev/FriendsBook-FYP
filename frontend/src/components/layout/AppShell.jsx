@@ -16,7 +16,7 @@ import {
   resetChatState,
   typingUpdated,
 } from '../../features/chat/chatSlice';
-import { resetMarketplaceState } from '../../features/marketplace/marketplaceSlice';
+import { marketplaceLive, resetMarketplaceState } from '../../features/marketplace/marketplaceSlice';
 import {
   commentReceived,
   feedItemReceived,
@@ -188,6 +188,12 @@ function AppShell({ children }) {
       onChatTyping: (payload) => dispatch(typingUpdated(payload)),
       onPresenceUpdate: (payload) => dispatch(presenceUpdated(payload)),
       onPresenceSnapshot: (payload) => dispatch(presenceSnapshot(payload)),
+      onMarketplaceUpdate: (payload) =>
+        dispatch(marketplaceLive({
+          ...payload,
+          at: Date.now(),
+          currentUserId: user?.id,
+        })),
       onCallIncoming: (payload) => handleIncomingCall(payload),
       onCallAccepted: (payload) => handleCallAccepted(payload),
       onCallEnded: (payload) => handleCallEnded(payload),
@@ -200,6 +206,7 @@ function AppShell({ children }) {
         socket.emit('chat:reconnect-sync', { since }, (response) => {
           if (response?.ok) dispatch(chatSyncReceived(response));
         });
+        dispatch(marketplaceLive({ type: 'resync', at: Date.now() }));
       },
     });
 

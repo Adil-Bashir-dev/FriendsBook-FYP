@@ -139,6 +139,11 @@ const authSlice = createSlice({
       state.user = { ...state.user, ...next };
       localStorage.setItem('fb_user', JSON.stringify(state.user));
     },
+    tokensRefreshed(state, action) {
+      state.accessToken = action.payload.accessToken;
+      state.refreshToken = action.payload.refreshToken;
+      persistSession(state.accessToken, state.refreshToken, state.user);
+    },
     setSessionFromGoogle(state, action) {
       state.accessToken = action.payload.accessToken;
       state.refreshToken = action.payload.refreshToken;
@@ -229,6 +234,7 @@ export const {
   clearAuthMessages,
   setPendingEmail,
   setSessionFromGoogle,
+  tokensRefreshed,
   userProfileUpdated: authUserUpdated,
 } = authSlice.actions;
 export default authSlice.reducer;

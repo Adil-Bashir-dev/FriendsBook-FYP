@@ -13,6 +13,7 @@ export enum NotificationType {
   COMMENT = 'comment',
   SHARE = 'share',
   MESSAGE = 'message',
+  ORDER = 'order',
 }
 
 @Schema({ timestamps: { createdAt: true, updatedAt: true } })

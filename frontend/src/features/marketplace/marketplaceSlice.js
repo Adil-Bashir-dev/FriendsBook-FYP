@@ -18,10 +18,12 @@ const initialState = {
   widened: false,
   personalization: null,
   disclaimer: '',
+  live: null,
   filters: {
     category: '',
     q: '',
     location: '',
+    sort: 'newest',
   },
 };
 
@@ -31,7 +33,7 @@ function getToken(getState) {
 
 export const loadMarketplaceAds = createAsyncThunk(
   'marketplace/loadAds',
-  async (_, { getState, rejectWithValue }) => {
+  async (arg, { getState, rejectWithValue }) => {
     try {
       const { filters, page, limit } = getState().marketplace;
       if (filters.q?.trim()) {
@@ -40,6 +42,7 @@ export const loadMarketplaceAds = createAsyncThunk(
             q: filters.q,
             category: filters.category || undefined,
             location: filters.location || undefined,
+            sort: filters.sort || 'newest',
             page,
             limit,
           },
@@ -50,6 +53,7 @@ export const loadMarketplaceAds = createAsyncThunk(
         {
           category: filters.category || undefined,
           location: filters.location || undefined,
+          sort: filters.sort || 'newest',
           page,
           limit,
         },
@@ -102,18 +106,88 @@ const marketplaceSlice = createSlice({
       state.error = null;
       state.message = null;
     },
+    marketplaceLive(state, action) {
+      state.live = action.payload;
+      if (action.payload?.type === 'listing_removed') {
+        const listingId = action.payload.listingId;
+        const before = state.ads.length;
+        state.ads = state.ads.filter((ad) => ad.externalId !== listingId);
+        if (state.ads.length !== before) state.total = Math.max(0, state.total - 1);
+        if (state.selectedAd?.externalId === listingId) {
+          state.selectedAd = null;
+          state.detailStatus = 'idle';
+        }
+      }
+      if (action.payload?.type === 'listing' && action.payload.ad) {
+        const ad = {
+          ...action.payload.ad,
+          isOwner: action.payload.ad.sellerId === action.payload.currentUserId,
+        };
+        const city = (state.filters.location || '').trim().toLowerCase();
+        const category = (state.filters.category || '').trim().toLowerCase();
+        const q = (state.filters.q || '').trim().toLowerCase();
+        const matchesCity = !city || String(ad.location || '').trim().toLowerCase() === city;
+        const matchesCategory = !category || String(ad.category || '').trim().toLowerCase() === category;
+        const haystack = `${ad.title || ''} ${ad.description || ''} ${ad.subcategory || ''}`.toLowerCase();
+        const matchesQuery = !q || haystack.includes(q);
+        const visible = ad.status === 'available' && matchesCity && matchesCategory && matchesQuery;
+        const index = state.ads.findIndex((item) => item.externalId === ad.externalId);
+        if (!visible) {
+          if (index >= 0) {
+            state.ads.splice(index, 1);
+            state.total = Math.max(0, state.total - 1);
+          }
+        } else if (index >= 0) {
+          state.ads[index] = ad;
+        } else if ((state.page || 1) === 1) {
+          state.ads.unshift(ad);
+          if (state.limit && state.ads.length > state.limit) state.ads.pop();
+          state.total += 1;
+          state.hasMore = state.total > state.limit;
+        }
+        if (state.selectedAd?.externalId === ad.externalId) {
+          state.selectedAd = ad;
+        }
+      }
+      if (action.payload?.type === 'review') {
+        const { listingId, sellerId, sellerRating, reviewCount } = action.payload;
+        const patch = (ad) => {
+          if (!ad) return ad;
+          const sameListing = listingId && ad.externalId === listingId;
+          const sameSeller = sellerId && ad.sellerId === sellerId;
+          if (!sameListing && !sameSeller) return ad;
+          return {
+            ...ad,
+            ...(sellerRating != null ? { sellerRating } : {}),
+            ...(reviewCount != null ? { reviewCount } : {}),
+          };
+        };
+        state.ads = state.ads.map(patch);
+        if (state.selectedAd) state.selectedAd = patch(state.selectedAd);
+      }
+      if (action.payload?.type !== 'view') return;
+      const { listingId, viewCount } = action.payload;
+      state.ads = state.ads.map((ad) =>
+        ad.externalId === listingId ? { ...ad, viewCount } : ad,
+      );
+      if (state.selectedAd?.externalId === listingId) {
+        state.selectedAd = { ...state.selectedAd, viewCount };
+      }
+    },
     resetMarketplaceState() {
       return initialState;
     },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(loadMarketplaceAds.pending, (state) => {
+      .addCase(loadMarketplaceAds.pending, (state, action) => {
+        if (action.meta.arg?.silent) return;
         state.status = 'loading';
         state.error = null;
       })
       .addCase(loadMarketplaceAds.fulfilled, (state, action) => {
         state.status = 'succeeded';
+        state.error = null;
         state.ads = action.payload.ads || [];
         state.categories = action.payload.categories || state.categories;
         state.page = action.payload.page || 1;
@@ -127,6 +201,7 @@ const marketplaceSlice = createSlice({
         state.message = action.payload.message || null;
       })
       .addCase(loadMarketplaceAds.rejected, (state, action) => {
+        if (action.meta.arg?.silent) return;
         state.status = 'failed';
         state.error = action.payload || 'Failed to load marketplace ads';
       })
@@ -159,6 +234,7 @@ export const {
   setMarketplacePage,
   clearSelectedAd,
   clearMarketplaceMessage,
+  marketplaceLive,
   resetMarketplaceState,
 } = marketplaceSlice.actions;
 

@@ -183,6 +183,7 @@ function AppHomePage() {
   const [likePendingId, setLikePendingId] = useState(null);
   const [sharePendingId, setSharePendingId] = useState(null);
   const [commentPendingId, setCommentPendingId] = useState(null);
+  const [focusedUnavailable, setFocusedUnavailable] = useState(false);
   const [searchParams] = useSearchParams();
   const focusPostId = searchParams.get('post');
   const focusCommentId = searchParams.get('comment');
@@ -214,9 +215,13 @@ function AppHomePage() {
   }, [info, dispatch]);
 
   useEffect(() => {
-    if (!focusPostId || status !== 'succeeded') return undefined;
+    setFocusedUnavailable(false);
+    focusedPostRef.current = '';
+  }, [focusPostId]);
+
+  useEffect(() => {
+    if (!focusPostId) return undefined;
     const focusKey = `${focusPostId}:${focusCommentId || ''}`;
-    if (focusedPostRef.current === focusKey) return undefined;
     const found = items.some(
       (item) =>
         (item.itemType === 'post' && item.post?.id === focusPostId) ||
@@ -224,20 +229,23 @@ function AppHomePage() {
     );
     if (!found) {
       if (focusedPostRef.current === `missing:${focusKey}`) return undefined;
+      let cancelled = false;
       dispatch(ensurePost(focusPostId)).then((result) => {
+        if (cancelled) return;
         if (ensurePost.rejected.match(result)) {
           focusedPostRef.current = `missing:${focusKey}`;
+          setFocusedUnavailable(true);
         }
       });
-      return undefined;
+      return () => {
+        cancelled = true;
+      };
     }
-    const loadedComments = commentsByPost[focusPostId];
-    if (focusCommentId && !loadedComments) {
+    if (!commentsByPost[focusPostId]) {
       dispatch(loadComments(focusPostId));
-      return undefined;
     }
+    if (focusedPostRef.current === focusKey) return undefined;
     focusedPostRef.current = focusKey;
-    if (!focusCommentId) dispatch(loadComments(focusPostId));
     const timer = window.setTimeout(() => {
       const target = focusCommentId
         ? document.querySelector(`[data-comment-id="${focusCommentId}"]`)
@@ -245,7 +253,7 @@ function AppHomePage() {
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [focusPostId, focusCommentId, status, items, commentsByPost, dispatch]);
+  }, [focusPostId, focusCommentId, items, commentsByPost, dispatch]);
 
   if (!accessToken) return null;
 
@@ -440,12 +448,77 @@ function AppHomePage() {
 
   const feedError = error || storiesError;
   const feedInfo = info || storiesInfo;
+  const focusedPost = focusPostId
+    ? items.find((item) => item.itemType === 'post' && item.post?.id === focusPostId)?.post ||
+      items.find((item) => item.itemType === 'share' && item.share?.post?.id === focusPostId)
+        ?.share?.post ||
+      null
+    : null;
 
   return (
     <AppShell title="Home Feed">
       <Alert type="error" message={feedError} />
       <Alert type="success" message={feedInfo} />
 
+      {focusPostId ? (
+        <section className="space-y-4">
+          <Link to="/app" className="text-sm font-medium text-slate-700">
+            Back to feed
+          </Link>
+          {focusedPost ? (
+            <PostCard
+              post={focusedPost}
+              currentUserId={user?.id}
+              comments={commentsByPost[focusedPost.id]}
+              commentDraft={commentDrafts[focusedPost.id] || ''}
+              onCommentDraft={(postId, value) =>
+                setCommentDrafts((prev) => ({ ...prev, [postId]: value }))
+              }
+              likePending={likePendingId === focusedPost.id}
+              sharePending={sharePendingId === focusedPost.id}
+              commentPending={commentPendingId === focusedPost.id}
+              highlightCommentId={focusCommentId}
+              startWithComments
+              onLike={async (postId) => {
+                setLikePendingId(postId);
+                const result = await dispatch(likePost(postId));
+                setLikePendingId(null);
+                return result;
+              }}
+              onShare={async (postId) => {
+                setSharePendingId(postId);
+                const result = await dispatch(sharePost(postId));
+                setSharePendingId(null);
+                return result;
+              }}
+              onDelete={(postId) =>
+                setConfirm({
+                  message: 'Delete this post?',
+                  action: () => dispatch(deletePost(postId)),
+                })
+              }
+              onAddComment={async (postId) => {
+                const text = commentDrafts[postId]?.trim();
+                if (!text) return null;
+                setCommentPendingId(postId);
+                const result = await dispatch(addComment({ postId, content: text }));
+                setCommentPendingId(null);
+                if (addComment.fulfilled.match(result)) {
+                  setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
+                }
+                return result;
+              }}
+            />
+          ) : focusedUnavailable ? (
+            <p className="rounded-2xl bg-white/90 p-6 text-sm text-slate-500 ring-1 ring-slate-200">
+              This post is no longer available.
+            </p>
+          ) : (
+            <p className="text-sm text-slate-500">Loading post…</p>
+          )}
+        </section>
+      ) : (
+        <>
       <StoriesBar
         rings={rings}
         loading={storiesStatus === 'loading'}
@@ -570,6 +643,9 @@ function AppHomePage() {
       </StoriesBar>
 
       <section className="rounded-2xl bg-white/90 p-4 ring-1 ring-slate-200">
+        <h2 className="mb-3 text-lg font-semibold tracking-tight text-slate-900">
+          Posts
+        </h2>
         <button
           type="button"
           className="flex w-full items-center gap-3 rounded-2xl bg-slate-50 px-3 py-3 text-left hover:bg-slate-100"
@@ -853,6 +929,8 @@ function AppHomePage() {
           Make new friends to see new posts and reels
         </Link>
       ) : null}
+        </>
+      )}
       <ConfirmDialog
         message={confirm?.message}
         onCancel={() => setConfirm(null)}

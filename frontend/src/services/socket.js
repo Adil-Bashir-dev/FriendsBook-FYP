@@ -112,6 +112,9 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('presence:snapshot', (payload) => {
     handlersRef.onPresenceSnapshot?.(payload);
   });
+  socket.on('marketplace:update', (payload) => {
+    handlersRef.onMarketplaceUpdate?.(payload);
+  });
   socket.on('call:incoming', (payload) => {
     handlersRef.onCallIncoming?.(payload);
   });

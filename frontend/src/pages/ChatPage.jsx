@@ -7,8 +7,10 @@ import { nameInitials } from '../utils/nameInitials';
 import AppShell from '../components/layout/AppShell';
 import {
   clearChatMessages,
+  clearFriendMatches,
   loadChatFriendDirectory,
   loadConversations,
+  searchChatFriends,
   deleteChatMessage,
   editChatMessage,
   loadMessages,
@@ -139,8 +141,8 @@ function ChatPage() {
     status,
     error,
     messagesStatus,
-    friendDirectory,
-    friendDirectoryStatus,
+    friendMatches,
+    friendSearchStatus,
     presenceByUser,
   } = useSelector((state) => state.chat);
 
@@ -244,13 +246,17 @@ function ChatPage() {
     () => conversations.find((c) => c.id === activeConversationId) || null,
     [conversations, activeConversationId],
   );
-  const friendMatches = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    if (!needle) return [];
-    return friendDirectory.filter((person) =>
-      (person.fullName || '').toLowerCase().includes(needle),
-    );
-  }, [filter, friendDirectory]);
+  useEffect(() => {
+    const query = filter.trim();
+    if (!query) {
+      dispatch(clearFriendMatches());
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      dispatch(searchChatFriends(query));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [filter, dispatch]);
   const messages = messagesByConversation[activeConversationId] || [];
   const typing = typingByConversation[activeConversationId];
 
@@ -612,7 +618,7 @@ function ChatPage() {
         <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200">
           <input
             className="mb-3 w-full shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            placeholder="Search chats"
+            placeholder="Search people"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
@@ -622,8 +628,8 @@ function ChatPage() {
           {!searching && status !== 'loading' && conversations.length === 0 ? (
             <p className="text-sm text-slate-500">No conversations yet.</p>
           ) : null}
-          {searching && friendDirectoryStatus !== 'loading' && friendMatches.length === 0 ? (
-            <p className="text-sm text-slate-500">No friends match.</p>
+          {searching && friendSearchStatus === 'ready' && friendMatches.length === 0 ? (
+            <p className="text-sm text-slate-500">No people match.</p>
           ) : null}
           <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
             {searching
@@ -710,7 +716,7 @@ function ChatPage() {
         <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
           {!active ? (
             <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
-              Select a friend conversation to start chatting.
+              Select a conversation to start chatting.
             </div>
           ) : (
             <>

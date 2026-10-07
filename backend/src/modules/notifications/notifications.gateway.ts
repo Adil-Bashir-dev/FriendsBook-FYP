@@ -114,6 +114,11 @@ export class NotificationsGateway
     }
   }
 
+  /** People with a live socket. Used so Marketplace stays current without a new gateway. */
+  emitToOnlineUsers(event: string, payload: unknown) {
+    this.emitToUsers([...this.socketsByUser.keys()], event, payload);
+  }
+
   private async emitPresence(userId: string, status: 'online' | 'offline') {
     try {
       const friendIds = await this.friendsService.getFriendIds(userId);

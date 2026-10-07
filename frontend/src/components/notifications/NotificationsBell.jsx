@@ -132,6 +132,13 @@ function NotificationsBell() {
       navigate(`/app?${params.toString()}`);
       return;
     }
+    if (
+      notification.type === 'order' &&
+      notification.referenceId
+    ) {
+      navigate(`/marketplace?order=${notification.referenceId}`);
+      return;
+    }
     if (notification.actorId && notification.actorId !== user?.id) {
       navigate(`/users/${notification.actorId}`);
     }

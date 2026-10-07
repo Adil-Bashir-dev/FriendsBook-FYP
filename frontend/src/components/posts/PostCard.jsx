@@ -176,6 +176,7 @@ function PostCard({
   sharePending,
   commentPending,
   highlightCommentId,
+  startWithComments = false,
   onLike,
   onShare,
   onDelete,
@@ -185,7 +186,9 @@ function PostCard({
   const navigate = useNavigate();
   const avatarClickRef = useRef(false);
   const menuRef = useRef(null);
-  const [panel, setPanel] = useState(highlightCommentId ? 'comments' : null);
+  const [panel, setPanel] = useState(
+    highlightCommentId || startWithComments ? 'comments' : null,
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState(null);
   const likers = useSelector((state) =>
@@ -196,8 +199,8 @@ function PostCard({
   );
 
   useEffect(() => {
-    if (highlightCommentId) setPanel('comments');
-  }, [highlightCommentId]);
+    if (highlightCommentId || startWithComments) setPanel('comments');
+  }, [highlightCommentId, startWithComments]);
 
   useEffect(() => {
     setNotice(null);

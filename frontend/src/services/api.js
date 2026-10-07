@@ -319,6 +319,7 @@ export const marketplaceApi = {
     const q = new URLSearchParams();
     if (params.category) q.set('category', params.category);
     if (params.location) q.set('location', params.location);
+    if (params.sort) q.set('sort', params.sort);
     if (params.page) q.set('page', String(params.page));
     if (params.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
@@ -329,6 +330,7 @@ export const marketplaceApi = {
     if (params.q) q.set('q', params.q);
     if (params.category) q.set('category', params.category);
     if (params.location) q.set('location', params.location);
+    if (params.sort) q.set('sort', params.sort);
     if (params.page) q.set('page', String(params.page));
     if (params.limit) q.set('limit', String(params.limit));
     const qs = q.toString();
@@ -342,6 +344,49 @@ export const marketplaceApi = {
     request(`/marketplace/ads/${encodeURIComponent(externalId)}`, {
       accessToken,
     }),
+  myListings: (accessToken) => request('/marketplace/listings/mine', { accessToken }),
+  saveListing: async ({ listing, images, keptImages, imagePlan, accessToken }) => {
+    const form = new FormData();
+    Object.entries(listing).forEach(([key, value]) => {
+      if (key === 'id') return;
+      form.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''));
+    });
+    if (keptImages) form.append('keptImages', JSON.stringify(keptImages));
+    if (imagePlan) form.append('imagePlan', JSON.stringify(imagePlan));
+    (images || []).forEach((file) => form.append('images', file));
+    const response = await fetch(
+      `${API_BASE_URL}/marketplace/listings${listing.id ? `/${listing.id}` : ''}`,
+      {
+        method: listing.id ? 'PATCH' : 'POST',
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+        body: form,
+      },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const raw = data?.message;
+      throw new Error(Array.isArray(raw) ? raw.join(', ') : raw || 'Could not save listing');
+    }
+    return data;
+  },
+  deleteListing: (id, accessToken) =>
+    request(`/marketplace/listings/${id}`, { method: 'DELETE', accessToken }),
+  markSold: (id, accessToken) =>
+    request(`/marketplace/listings/${id}/sold`, { method: 'POST', accessToken }),
+  cart: (accessToken) => request('/marketplace/cart', { accessToken }),
+  addToCart: (body, accessToken) =>
+    request('/marketplace/cart', { method: 'POST', body, accessToken }),
+  removeFromCart: (listingId, accessToken) =>
+    request(`/marketplace/cart/${listingId}`, { method: 'DELETE', accessToken }),
+  checkout: (body, accessToken) =>
+    request('/marketplace/orders/checkout', { method: 'POST', body, accessToken }),
+  myOrders: (accessToken) => request('/marketplace/orders', { accessToken }),
+  mySales: (accessToken) => request('/marketplace/sales', { accessToken }),
+  getOrder: (id, accessToken) => request(`/marketplace/orders/${id}`, { accessToken }),
+  updateOrder: (id, status, accessToken) =>
+    request(`/marketplace/orders/${id}`, { method: 'PATCH', body: { status }, accessToken }),
+  reviewOrder: (id, body, accessToken) =>
+    request(`/marketplace/orders/${id}/review`, { method: 'POST', body, accessToken }),
 };
 
 export const friendsApi = {

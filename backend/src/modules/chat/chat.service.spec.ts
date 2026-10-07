@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -41,6 +42,7 @@ describe('ChatService', () => {
   let usersService: {
     findById: jest.Mock;
     findByIds: jest.Mock;
+    searchByNameOrEmail: jest.Mock;
     toPublicUser: jest.Mock;
   };
   let mediaService: { saveUploads: jest.Mock };
@@ -83,6 +85,7 @@ describe('ChatService', () => {
         fullName: 'Alice',
       }),
       findByIds: jest.fn().mockResolvedValue([]),
+      searchByNameOrEmail: jest.fn().mockResolvedValue([]),
       toPublicUser: jest.fn().mockImplementation((u) => ({
         id: u._id.toString(),
         fullName: u.fullName,
@@ -116,15 +119,15 @@ describe('ChatService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('rejects non-friend messaging (D11=A)', async () => {
-    friendsService.areFriends.mockResolvedValue(false);
+  it('rejects a message to an unknown user', async () => {
+    usersService.findById.mockResolvedValueOnce(null);
     await expect(
       service.sendMessage({
         senderId: userA,
         recipientId: userC,
         content: 'hi',
       }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('sends message, delivers when online, and notifies when not viewing (D2/D9)', async () => {
@@ -239,22 +242,17 @@ describe('ChatService', () => {
     ).toBe(1);
   });
 
-  it('searches only friends and matches each typed letter', async () => {
-    usersService.findByIds.mockResolvedValue([
+  it('searches registered users by the typed name', async () => {
+    usersService.searchByNameOrEmail.mockResolvedValue([
       { _id: new Types.ObjectId(userB), fullName: 'Sarda' },
-      { _id: new Types.ObjectId(userC), fullName: 'sara' },
     ]);
 
-    const letter = await service.searchFriends(userA, 's');
-    expect(letter.users.map((user) => user.fullName)).toEqual(['Sarda', 'sara']);
-    expect(friendsService.getFriendIds).toHaveBeenCalledWith(userA);
-    expect(usersService.findByIds).toHaveBeenCalledWith([userB]);
-
-    const narrower = await service.searchFriends(userA, 'sard');
-    expect(narrower.users.map((user) => user.fullName)).toEqual(['Sarda']);
+    const matches = await service.searchFriends(userA, 'sard');
+    expect(usersService.searchByNameOrEmail).toHaveBeenCalledWith('sard', userA, 20);
+    expect(matches.users.map((user) => user.fullName)).toEqual(['Sarda']);
   });
 
-  it('rejects an existing conversation when the users are not friends', async () => {
+  it('sends in an existing conversation when the users are not friends', async () => {
     const convoId = new Types.ObjectId();
     const sorted = [userA, userB].map((id) => new Types.ObjectId(id));
     conversationModel.findById.mockReturnValue({
@@ -262,18 +260,28 @@ describe('ChatService', () => {
         _id: convoId,
         participants: sorted,
         participantStates: [],
+        save: jest.fn().mockResolvedValue(undefined),
       }),
     });
-    friendsService.areFriends.mockResolvedValue(false);
+    messageModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+    messageModel.create.mockResolvedValue({
+      _id: new Types.ObjectId(),
+      conversationId: convoId,
+      senderId: new Types.ObjectId(userA),
+      content: 'hi',
+      status: MessageStatus.DELIVERED,
+      createdAt: new Date(),
+    });
 
-    await expect(
-      service.sendMessage({
-        senderId: userA,
-        conversationId: convoId.toString(),
-        content: 'hi',
-      }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(messageModel.create).not.toHaveBeenCalled();
+    const result = await service.sendMessage({
+      senderId: userA,
+      conversationId: convoId.toString(),
+      content: 'hi',
+    });
+    expect(result.message.content).toBe('hi');
+    expect(messageModel.create).toHaveBeenCalled();
   });
 
   function mp4WithDuration(seconds: number) {
@@ -366,10 +374,20 @@ describe('ChatService', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('rejects getOrCreate for non-friends', async () => {
-    friendsService.areFriends.mockResolvedValue(false);
-    await expect(
-      service.getOrCreateConversation(userA, userC),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+  it('starts a conversation with a registered user who is not a friend', async () => {
+    conversationModel.findOne.mockReturnValue({
+      exec: jest.fn().mockResolvedValue(null),
+    });
+    const convo = {
+      _id: new Types.ObjectId(),
+      participants: [new Types.ObjectId(userA), new Types.ObjectId(userC)],
+      participantStates: [],
+      pairKey: 'pair',
+    };
+    conversationModel.create.mockResolvedValue(convo);
+
+    const result = await service.getOrCreateConversation(userA, userC);
+    expect(result.conversation.id).toBe(convo._id.toString());
+    expect(friendsService.areFriends).not.toHaveBeenCalled();
   });
 });
