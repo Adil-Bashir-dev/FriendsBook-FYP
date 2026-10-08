@@ -34,6 +34,7 @@ import {
   loadFollowing,
   loadFriends,
   loadProfileFriends,
+  loadRequests,
   loadUserProfile,
   socialCountsUpdated,
 } from '../../features/friends/friendsSlice';
@@ -108,9 +109,16 @@ function AppShell({ children }) {
     }
 
     connectAppSocket(accessToken, {
-      onNotificationNew: (payload) => dispatch(notificationReceived(payload)),
-      onNotificationHandled: (payload) =>
-        dispatch(friendRequestNotificationHandled(payload)),
+      onNotificationNew: (payload) => {
+        dispatch(notificationReceived(payload));
+        if (payload?.type === 'friend_request' || payload?.type === 'friend_accept') {
+          dispatch(loadRequests());
+        }
+      },
+      onNotificationHandled: (payload) => {
+        dispatch(friendRequestNotificationHandled(payload));
+        dispatch(loadRequests());
+      },
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
       onReactionUpdate: (payload) =>
         dispatch(reactionUpdated({ ...payload, currentUserId: user?.id })),
@@ -165,7 +173,10 @@ function AppShell({ children }) {
           dispatch(loadFollowing(viewedUserId));
           dispatch(loadProfileFriends(viewedUserId));
         }
-        if (payload.userId === user?.id) dispatch(loadFriends());
+        if (payload.userId === user?.id) {
+          dispatch(loadFriends());
+          dispatch(loadRequests());
+        }
       },
       onChatMessage: (payload) => {
         dispatch(
@@ -207,6 +218,7 @@ function AppShell({ children }) {
           if (response?.ok) dispatch(chatSyncReceived(response));
         });
         dispatch(marketplaceLive({ type: 'resync', at: Date.now() }));
+        dispatch(loadRequests());
       },
     });
 

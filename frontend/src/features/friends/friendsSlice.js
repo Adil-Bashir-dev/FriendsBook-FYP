@@ -6,6 +6,7 @@ const initialState = {
   friends: [],
   incoming: [],
   outgoing: [],
+  latestRequestsRequestId: null,
   searchResults: [],
   searchQuery: '',
   selectedProfile: null,
@@ -23,6 +24,16 @@ function getToken(getState) {
   return getState().auth.accessToken;
 }
 
+async function loadWithRetry(load) {
+  try {
+    return await load();
+  } catch (error) {
+    if (error?.message !== 'Failed to fetch') throw error;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return load();
+  }
+}
+
 export const searchUsers = createAsyncThunk(
   'friends/search',
   async (q, { getState, rejectWithValue }) => {
@@ -38,7 +49,7 @@ export const loadFriends = createAsyncThunk(
   'friends/list',
   async (_, { getState, rejectWithValue }) => {
     try {
-      return await friendsApi.listFriends(getToken(getState));
+      return await loadWithRetry(() => friendsApi.listFriends(getToken(getState)));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -49,7 +60,7 @@ export const loadRequests = createAsyncThunk(
   'friends/requests',
   async (_, { getState, rejectWithValue }) => {
     try {
-      return await friendsApi.listRequests('all', getToken(getState));
+      return await loadWithRetry(() => friendsApi.listRequests('all', getToken(getState)));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -261,13 +272,16 @@ const friendsSlice = createSlice({
         rejected(state, action);
       })
       .addCase(loadFriends.fulfilled, (state, action) => {
+        state.error = null;
         state.friends = action.payload.friends || [];
       })
+      .addCase(loadRequests.pending, (state, action) => {
+        state.latestRequestsRequestId = action.meta.requestId;
+      })
       .addCase(loadRequests.fulfilled, (state, action) => {
-        const me = action.meta.arg;
-        void me;
+        if (action.meta.requestId !== state.latestRequestsRequestId) return;
+        state.error = null;
         const requests = action.payload.requests || [];
-        // Split using stored auth is handled in page; keep all and filter in UI via sender/receiver
         state.incoming = requests;
         state.outgoing = requests;
       })

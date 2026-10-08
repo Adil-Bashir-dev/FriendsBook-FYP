@@ -25,6 +25,12 @@ describe('ListingsService inventory, views, and reviews', () => {
   let usersService: { findById: jest.Mock };
   let gateway: { emitToUsers: jest.Mock; emitToOnlineUsers: jest.Mock };
   let notifications: { createNotification: jest.Mock };
+  let cartModel: {
+    find: jest.Mock;
+    findOneAndUpdate: jest.Mock;
+    deleteOne: jest.Mock;
+    deleteMany: jest.Mock;
+  };
   let service: ListingsService;
 
   const listing = (quantity = 2, status = 'available') => ({
@@ -86,9 +92,15 @@ describe('ListingsService inventory, views, and reviews', () => {
     };
     gateway = { emitToUsers: jest.fn(), emitToOnlineUsers: jest.fn() };
     notifications = { createNotification: jest.fn().mockResolvedValue({}) };
+    cartModel = {
+      find: jest.fn().mockReturnValue(chain([])),
+      findOneAndUpdate: jest.fn().mockReturnValue(chain(null)),
+      deleteOne: jest.fn().mockReturnValue(chain(null)),
+      deleteMany: jest.fn().mockReturnValue(chain(null)),
+    };
     service = new ListingsService(
       listingModel as never,
-      { deleteOne: jest.fn().mockReturnValue(chain(null)), deleteMany: jest.fn().mockReturnValue(chain(null)) } as never,
+      cartModel as never,
       orderModel as never,
       reviewModel as never,
       viewModel as never,
@@ -129,13 +141,31 @@ describe('ListingsService inventory, views, and reviews', () => {
     paymentMethod: 'cod',
   };
 
+  it('saves the buyer and product when a cart row is created', async () => {
+    await service.addToCart(buyerId.toString(), listingId.toString(), 1);
+    expect(cartModel.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: expect.any(Types.ObjectId),
+        listingId,
+      }),
+      {
+        $set: { quantity: 1 },
+        $setOnInsert: {
+          userId: expect.any(Types.ObjectId),
+          listingId,
+        },
+      },
+      { upsert: true, returnDocument: 'after' },
+    );
+  });
+
   it('rejects buying more than the stock', async () => {
     await expect(
       service.checkout(buyerId.toString(), listingId.toString(), 3, delivery),
     ).rejects.toBeInstanceOf(BadRequestException);
     await expect(
       service.checkout(buyerId.toString(), listingId.toString(), 3, delivery),
-    ).rejects.toThrow('Only 2 available.');
+    ).rejects.toThrow('Checkout is for 1 item.');
     expect(listingModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
@@ -161,7 +191,7 @@ describe('ListingsService inventory, views, and reviews', () => {
     );
 
     listingModel.findOneAndUpdate.mockReturnValue(chain({ ...listing(0), quantity: 0, status: 'sold' }));
-    await service.checkout(buyerId.toString(), listingId.toString(), 2, delivery);
+    await service.checkout(buyerId.toString(), listingId.toString(), 1, delivery);
     expect(gateway.emitToOnlineUsers).toHaveBeenCalledWith(
       'marketplace:update',
       expect.objectContaining({ type: 'order', quantity: 0, status: 'sold' }),

@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -20,6 +21,7 @@ import {
   ListingStatus,
 } from './schemas/listing.schema';
 import { ListingReview, ListingReviewDocument } from './schemas/listing-review.schema';
+import { JazzCashService } from './jazzcash.service';
 import { ListingView, ListingViewDocument } from './schemas/listing-view.schema';
 import {
   MarketplaceOrder,
@@ -63,6 +65,7 @@ export class ListingsService {
     private readonly mediaService: MediaService,
     private readonly notificationsService: NotificationsService,
     private readonly notificationsGateway: NotificationsGateway,
+    private readonly jazzCashService?: JazzCashService,
   ) {}
 
   async findPublic(input: {
@@ -232,10 +235,14 @@ export class ListingsService {
   async addToCart(userId: string, listingId: string, quantity = 1) {
     const qty = this.purchaseQuantity(quantity);
     const listing = await this.requirePurchasable(userId, listingId, qty);
+    const userObjectId = new Types.ObjectId(userId);
     await this.cartModel
       .findOneAndUpdate(
-        { userId: new Types.ObjectId(userId), listingId: listing._id },
-        { $set: { quantity: qty } },
+        { userId: userObjectId, listingId: listing._id },
+        {
+          $set: { quantity: qty },
+          $setOnInsert: { userId: userObjectId, listingId: listing._id },
+        },
         { upsert: true, returnDocument: 'after' },
       )
       .exec();
@@ -271,6 +278,12 @@ export class ListingsService {
           }),
         );
     if (!lines.length) throw new BadRequestException('Your cart is empty.');
+    if (delivery.paymentMethod === PaymentMethod.ONLINE) {
+      if (lines.length !== 1) {
+        throw new BadRequestException('Pay Online is for one product.');
+      }
+      this.requireJazzCash().assertConfigured();
+    }
     const orders = [];
     for (const line of lines) {
       orders.push(await this.placeOrder(userId, line.listingId, line.quantity, delivery));
@@ -309,6 +322,115 @@ export class ListingsService {
     return { order: await this.toOrder(doc, userId) };
   }
 
+  async jazzCashPage(userId: string, orderId: string) {
+    const order = await this.requireBuyerOrder(userId, orderId);
+    if (order.paymentMethod !== PaymentMethod.ONLINE) {
+      throw new BadRequestException('This order is not a JazzCash payment.');
+    }
+    if (order.status !== OrderStatus.PENDING) {
+      throw new BadRequestException('This order can no longer be paid.');
+    }
+    if (order.paymentStatus === PaymentStatus.PAID) {
+      throw new BadRequestException('This order is already paid.');
+    }
+    this.requireJazzCash().assertConfigured();
+    if (order.paymentStatus === PaymentStatus.FAILED || order.stockHeld === false) {
+      await this.reserveHeldUnit(order);
+    }
+    let txnRefNo = order.txnRefNo;
+    if (!txnRefNo || order.paymentStatus === PaymentStatus.FAILED) {
+      txnRefNo = this.requireJazzCash().createTxnRef();
+      await this.orderModel.updateOne(
+        { _id: order._id, paymentStatus: { $in: [PaymentStatus.PENDING, PaymentStatus.FAILED] } },
+        { $set: { txnRefNo, paymentStatus: PaymentStatus.PENDING, stockHeld: true } },
+      ).exec();
+    }
+    return this.requireJazzCash().checkoutForm({
+      totalPkr: order.total,
+      txnRefNo,
+      billReference: order._id.toString().slice(-12),
+      description: `FriendsBook ${order.title}`,
+      orderId: order._id.toString(),
+    });
+  }
+
+  async handleJazzCashReturn(payload: Record<string, string>) {
+    const txnRefNo = String(payload?.pp_TxnRefNo || '');
+    const order = txnRefNo
+      ? await this.orderModel.findOne({ txnRefNo }).exec()
+      : null;
+    const orderId = order?._id.toString() || String(payload?.ppmpf_1 || '');
+    const jazzCash = this.requireJazzCash();
+    const fail = (reason: string) => jazzCash.frontendResult('failed', orderId, reason);
+    if (!order || order.paymentMethod !== PaymentMethod.ONLINE) {
+      return fail('invalid');
+    }
+    if (!jazzCash.verifyReturn(payload)) {
+      return fail('invalid');
+    }
+    if (String(payload.ppmpf_1 || order._id.toString()) !== order._id.toString()) {
+      return fail('invalid');
+    }
+    if (order.paymentStatus === PaymentStatus.PAID) {
+      return jazzCash.frontendResult('paid', order._id.toString());
+    }
+    const code = String(payload.pp_ResponseCode || '');
+    const message = String(payload.pp_ResponseMessage || '').slice(0, 200);
+    const retrieval = String(payload.pp_RetreivalReferenceNo || payload.pp_RetrievalReferenceNo || '').slice(0, 40);
+    if (!jazzCash.coversOrder(order.total, String(payload.pp_Amount || ''))) {
+      await this.failJazzCash(order, code || 'amount', 'Payment was less than the order total.');
+      return fail('underpaid');
+    }
+    if (!jazzCash.isSuccessfulCode(code)) {
+      await this.failJazzCash(order, code || 'failed', message || 'JazzCash did not confirm this payment.');
+      return fail('failed');
+    }
+    const paidAmount = Number(payload.pp_Amount);
+    const paid = await this.orderModel
+      .findOneAndUpdate(
+        {
+          _id: order._id,
+          txnRefNo,
+          paymentMethod: PaymentMethod.ONLINE,
+          paymentStatus: PaymentStatus.PENDING,
+          status: OrderStatus.PENDING,
+        },
+        {
+          $set: {
+            paymentStatus: PaymentStatus.PAID,
+            paidAmount,
+            paidAt: new Date(),
+            jazzcashResponseCode: code,
+            jazzcashResponseMessage: message,
+            jazzcashRetrievalRef: retrieval,
+          },
+        },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!paid) {
+      const current = await this.orderModel.findById(order._id).exec();
+      if (current?.paymentStatus === PaymentStatus.PAID) {
+        return jazzCash.frontendResult('paid', order._id.toString());
+      }
+      return fail('failed');
+    }
+    await this.notify(
+      paid.sellerId.toString(),
+      paid.buyerId.toString(),
+      paid._id.toString(),
+      `New order received for ${paid.title}.`,
+    );
+    this.broadcastMarket({
+      type: 'order',
+      listingId: paid.listingId.toString(),
+      orderId: paid._id.toString(),
+      status: paid.status,
+      paymentStatus: paid.paymentStatus,
+    });
+    return jazzCash.frontendResult('paid', paid._id.toString());
+  }
+
   async updateStatus(userId: string, id: string, status: string) {
     const doc = await this.requireOrderParty(userId, id);
     const next = status as OrderStatus;
@@ -319,6 +441,13 @@ export class ListingsService {
     }
     if (next === OrderStatus.CONFIRMED && doc.status !== OrderStatus.PENDING) {
       throw new BadRequestException('This order is already confirmed.');
+    }
+    if (
+      next === OrderStatus.CONFIRMED &&
+      doc.paymentMethod === PaymentMethod.ONLINE &&
+      doc.paymentStatus !== PaymentStatus.PAID
+    ) {
+      throw new BadRequestException('This order is not paid yet.');
     }
     const sellerSteps = [OrderStatus.CONFIRMED, OrderStatus.CANCELLED];
     const allowed =
@@ -343,21 +472,24 @@ export class ListingsService {
     let quantity: number | undefined;
     let listingStatus: string | undefined;
     if (next === OrderStatus.CANCELLED) {
-      const restored = await this.restoreStock(updated);
+      const restored = await this.releaseStock(updated);
       quantity = restored?.quantity;
       listingStatus = restored?.status;
     }
+    const sellerAlreadyKnows = doc.paymentMethod !== PaymentMethod.ONLINE || doc.paymentStatus === PaymentStatus.PAID;
     const recipient = isSeller ? updated.buyerId.toString() : updated.sellerId.toString();
     const message =
       next === OrderStatus.CONFIRMED
         ? `Thank you! Your order for ${updated.title} has been confirmed and is expected to reach you within 3–5 days.`
         : `Your order for ${updated.title} is now ${updated.status}.`;
-    await this.notify(
-      recipient,
-      userId,
-      updated._id.toString(),
-      message,
-    );
+    if (next === OrderStatus.CONFIRMED || sellerAlreadyKnows) {
+      await this.notify(
+        recipient,
+        userId,
+        updated._id.toString(),
+        message,
+      );
+    }
     this.broadcastMarket({
       type: 'order',
       listingId: updated.listingId.toString(),
@@ -467,13 +599,19 @@ export class ListingsService {
       postalCode: delivery.postalCode,
       paymentMethod: delivery.paymentMethod,
       paymentStatus: delivery.paymentStatus,
+      stockHeld: true,
+      ...(delivery.paymentMethod === PaymentMethod.ONLINE
+        ? { txnRefNo: this.requireJazzCash().createTxnRef() }
+        : {}),
     });
-    await this.notify(
-      updated.sellerId.toString(),
-      userId,
-      order._id.toString(),
-      `New order received for ${updated.title}.`,
-    );
+    if (delivery.paymentMethod === PaymentMethod.COD) {
+      await this.notify(
+        updated.sellerId.toString(),
+        userId,
+        order._id.toString(),
+        `New order received for ${updated.title}.`,
+      );
+    }
     this.broadcastMarket({
       type: 'order',
       listingId: updated._id.toString(),
@@ -484,9 +622,97 @@ export class ListingsService {
     return this.toOrder(order, userId);
   }
 
-  private async restoreStock(order: MarketplaceOrderDocument) {
+  private requireJazzCash() {
+    if (!this.jazzCashService) {
+      throw new ServiceUnavailableException('JazzCash is not configured.');
+    }
+    return this.jazzCashService;
+  }
+
+  private async requireBuyerOrder(userId: string, orderId: string) {
+    const order = await this.requireOrderParty(userId, orderId);
+    if (order.buyerId.toString() !== userId) {
+      throw new ForbiddenException('You cannot pay this order.');
+    }
+    return order;
+  }
+
+  private async reserveHeldUnit(order: MarketplaceOrderDocument) {
+    const reserved = await this.listingModel
+      .findOneAndUpdate(
+        {
+          _id: order.listingId,
+          status: ListingStatus.AVAILABLE,
+          quantity: { $gte: 1 },
+          sellerId: { $ne: order.buyerId },
+        },
+        [
+          {
+            $set: {
+              quantity: { $subtract: ['$quantity', 1] },
+              status: {
+                $cond: [
+                  { $lte: [{ $subtract: ['$quantity', 1] }, 0] },
+                  ListingStatus.SOLD,
+                  '$status',
+                ],
+              },
+            },
+          },
+        ],
+        { returnDocument: 'after', updatePipeline: true },
+      )
+      .exec();
+    if (!reserved) throw new BadRequestException('This listing is no longer available.');
+    const claimed = await this.orderModel
+      .findOneAndUpdate(
+        { _id: order._id, paymentMethod: PaymentMethod.ONLINE, stockHeld: false },
+        { $set: { stockHeld: true, paymentStatus: PaymentStatus.PENDING } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!claimed) {
+      await this.listingModel
+        .findByIdAndUpdate(order.listingId, { $inc: { quantity: 1 }, $set: { status: ListingStatus.AVAILABLE } })
+        .exec();
+      throw new BadRequestException('This payment is already in progress.');
+    }
+    return claimed;
+  }
+
+  private async failJazzCash(order: MarketplaceOrderDocument, code: string, message: string) {
+    const failed = await this.orderModel
+      .findOneAndUpdate(
+        {
+          _id: order._id,
+          paymentMethod: PaymentMethod.ONLINE,
+          paymentStatus: PaymentStatus.PENDING,
+        },
+        {
+          $set: {
+            paymentStatus: PaymentStatus.FAILED,
+            jazzcashResponseCode: code.slice(0, 20),
+            jazzcashResponseMessage: message.slice(0, 200),
+          },
+        },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!failed) return;
+    await this.releaseStock(failed);
+  }
+
+  private async releaseStock(order: MarketplaceOrderDocument) {
     const qty = Math.floor(Number(order.quantity));
     if (!Number.isInteger(qty) || qty < 1) return null;
+    const claimed = await this.orderModel
+      .findOneAndUpdate(
+        { _id: order._id, stockHeld: { $ne: false } },
+        { $set: { stockHeld: false } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!claimed) return null;
     return this.listingModel
       .findByIdAndUpdate(
         order.listingId,
@@ -539,6 +765,9 @@ export class ListingsService {
     const qty = Number(quantity);
     if (!Number.isInteger(qty) || qty < 1) {
       throw new BadRequestException('Enter a valid quantity.');
+    }
+    if (qty !== 1) {
+      throw new BadRequestException('Checkout is for 1 item.');
     }
     return qty;
   }

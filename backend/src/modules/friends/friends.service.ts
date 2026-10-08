@@ -74,6 +74,7 @@ export class FriendsService {
       referenceId: created._id.toString(),
       message: `${sender.fullName} sent you a friend request.`,
     });
+    await this.emitSocialCounts([senderId, receiverId]);
 
     return {
       message: 'Friend request sent.',
@@ -143,6 +144,10 @@ export class FriendsService {
     });
 
     await this.friendRequestModel.deleteOne({ _id: request._id });
+    await this.emitSocialCounts([
+      request.senderId.toString(),
+      request.receiverId.toString(),
+    ]);
 
     return { message: 'Friend request declined.' };
   }
@@ -159,6 +164,10 @@ export class FriendsService {
       request._id.toString(),
     );
     await this.friendRequestModel.deleteOne({ _id: request._id });
+    await this.emitSocialCounts([
+      request.senderId.toString(),
+      request.receiverId.toString(),
+    ]);
     return { message: 'Friend request cancelled.' };
   }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, MoreVertical, Pencil, Phone, Smile, Trash2 } from 'lucide-react';
+import { MessageCircle, Mic, MoreVertical, Pencil, Phone, Smile, Trash2 } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -613,6 +613,22 @@ function ChatPage() {
   return (
     <AppShell title="Messages">
       <Alert type="error" message={error} />
+
+      <section className="overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
+        <div className="bg-[linear-gradient(135deg,color-mix(in_srgb,var(--fb-accent)_18%,var(--fb-surface)),color-mix(in_srgb,var(--fb-glow)_10%,var(--fb-surface)))] px-4 py-4 sm:px-5">
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--fb-accent)] text-[color:var(--fb-on-accent)] shadow-[0_10px_24px_color-mix(in_srgb,var(--fb-accent)_35%,transparent)]">
+              <MessageCircle className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold tracking-tight text-slate-900">Messages</h2>
+              <p className="mt-0.5 text-xs leading-5 text-slate-500">
+                Chat with people on FriendsBook.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div className="grid h-[70vh] min-h-[28rem] grid-rows-2 gap-4 md:grid-cols-[240px_minmax(0,1fr)] md:grid-rows-1">
         <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200">

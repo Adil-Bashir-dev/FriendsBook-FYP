@@ -22,6 +22,8 @@ import {
   likePost,
   loadComments,
   loadFeed,
+  loadPostLikers,
+  loadPostSharers,
   sharePost,
 } from '../features/feed/feedSlice';
 import {
@@ -140,6 +142,7 @@ function AppHomePage() {
   const dispatch = useDispatch();
   const successTimer = useRef(null);
   const focusedPostRef = useRef('');
+  const focusRefreshRef = useRef('');
 
   const dismissSuccessSoon = (clearAction) => {
     window.clearTimeout(successTimer.current);
@@ -187,6 +190,12 @@ function AppHomePage() {
   const [searchParams] = useSearchParams();
   const focusPostId = searchParams.get('post');
   const focusCommentId = searchParams.get('comment');
+  const focusQuery = searchParams.get('focus');
+  const focusPanel = focusCommentId
+    ? 'comments'
+    : focusQuery === 'likes' || focusQuery === 'comments' || focusQuery === 'shares'
+      ? focusQuery
+      : null;
 
   useEffect(() => {
     if (!accessToken) {
@@ -217,34 +226,40 @@ function AppHomePage() {
   useEffect(() => {
     setFocusedUnavailable(false);
     focusedPostRef.current = '';
+    focusRefreshRef.current = '';
   }, [focusPostId]);
 
   useEffect(() => {
     if (!focusPostId) return undefined;
-    const focusKey = `${focusPostId}:${focusCommentId || ''}`;
+    const focusKey = `${focusPostId}:${focusCommentId || ''}:${focusPanel || ''}`;
+    let cancelled = false;
+    if (focusRefreshRef.current !== focusKey) {
+      focusRefreshRef.current = focusKey;
+      dispatch(ensurePost(focusPostId)).then((result) => {
+        if (cancelled) return;
+        if (ensurePost.rejected.match(result)) {
+          setFocusedUnavailable(true);
+        }
+      });
+      if (focusPanel === 'likes') dispatch(loadPostLikers(focusPostId));
+      else if (focusPanel === 'shares') dispatch(loadPostSharers(focusPostId));
+      else if (focusPanel === 'comments') dispatch(loadComments(focusPostId));
+    }
     const found = items.some(
       (item) =>
         (item.itemType === 'post' && item.post?.id === focusPostId) ||
         (item.itemType === 'share' && item.share?.post?.id === focusPostId),
     );
     if (!found) {
-      if (focusedPostRef.current === `missing:${focusKey}`) return undefined;
-      let cancelled = false;
-      dispatch(ensurePost(focusPostId)).then((result) => {
-        if (cancelled) return;
-        if (ensurePost.rejected.match(result)) {
-          focusedPostRef.current = `missing:${focusKey}`;
-          setFocusedUnavailable(true);
-        }
-      });
       return () => {
         cancelled = true;
       };
     }
-    if (!commentsByPost[focusPostId]) {
-      dispatch(loadComments(focusPostId));
+    if (focusedPostRef.current === focusKey) {
+      return () => {
+        cancelled = true;
+      };
     }
-    if (focusedPostRef.current === focusKey) return undefined;
     focusedPostRef.current = focusKey;
     const timer = window.setTimeout(() => {
       const target = focusCommentId
@@ -252,8 +267,11 @@ function AppHomePage() {
         : document.querySelector(`[data-post-id="${focusPostId}"]`);
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 300);
-    return () => window.clearTimeout(timer);
-  }, [focusPostId, focusCommentId, items, commentsByPost, dispatch]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [focusPostId, focusCommentId, focusPanel, items, dispatch]);
 
   if (!accessToken) return null;
 
@@ -478,7 +496,7 @@ function AppHomePage() {
               sharePending={sharePendingId === focusedPost.id}
               commentPending={commentPendingId === focusedPost.id}
               highlightCommentId={focusCommentId}
-              startWithComments
+              initialPanel={focusPanel}
               onLike={async (postId) => {
                 setLikePendingId(postId);
                 const result = await dispatch(likePost(postId));

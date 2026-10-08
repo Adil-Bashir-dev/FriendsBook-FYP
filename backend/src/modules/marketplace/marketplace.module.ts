@@ -5,6 +5,8 @@ import { MARKETPLACE_PROVIDER_TOKEN } from '../../common/constants/marketplace.c
 import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
+import { JazzCashController } from './jazzcash.controller';
+import { JazzCashService } from './jazzcash.service';
 import { ListingsService } from './listings.service';
 import { MarketplaceController } from './marketplace.controller';
 import { MarketplaceRateLimiter } from './marketplace-rate-limiter';
@@ -39,10 +41,11 @@ import {
     MediaModule,
     NotificationsModule,
   ],
-  controllers: [MarketplaceController],
+  controllers: [MarketplaceController, JazzCashController],
   providers: [
     MarketplaceService,
     ListingsService,
+    JazzCashService,
     MarketplaceRateLimiter,
     MockMarketplaceProvider,
     ExternalMarketplaceProvider,

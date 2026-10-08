@@ -73,10 +73,32 @@ export class MarketplaceOrder {
   @Prop({ required: false, enum: PaymentStatus, default: PaymentStatus.PENDING })
   paymentStatus!: PaymentStatus;
 
+  @Prop({ required: false, default: true })
+  stockHeld!: boolean;
+
+  @Prop({ required: false })
+  txnRefNo?: string;
+
+  @Prop({ required: false, default: '' })
+  jazzcashRetrievalRef!: string;
+
+  @Prop({ required: false, default: '' })
+  jazzcashResponseCode!: string;
+
+  @Prop({ required: false, default: '' })
+  jazzcashResponseMessage!: string;
+
+  @Prop({ required: false, default: 0 })
+  paidAmount!: number;
+
+  @Prop({ required: false })
+  paidAt?: Date;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 export const MarketplaceOrderSchema = SchemaFactory.createForClass(MarketplaceOrder);
+MarketplaceOrderSchema.index({ txnRefNo: 1 }, { unique: true, sparse: true });
 MarketplaceOrderSchema.index({ buyerId: 1, createdAt: -1 });
 MarketplaceOrderSchema.index({ sellerId: 1, createdAt: -1 });

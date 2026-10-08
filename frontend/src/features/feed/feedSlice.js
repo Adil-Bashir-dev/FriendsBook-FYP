@@ -623,11 +623,18 @@ const feedSlice = createSlice({
       .addCase(ensurePost.fulfilled, (state, action) => {
         const post = action.payload.post;
         if (!post) return;
-        const exists = state.items.some(
-          (item) =>
-            (item.itemType === 'post' && item.post?.id === post.id) ||
-            (item.itemType === 'share' && item.share?.post?.id === post.id),
-        );
+        let exists = false;
+        state.items = state.items.map((item) => {
+          if (item.itemType === 'post' && item.post?.id === post.id) {
+            exists = true;
+            return { ...item, post };
+          }
+          if (item.itemType === 'share' && item.share?.post?.id === post.id) {
+            exists = true;
+            return { ...item, share: { ...item.share, post } };
+          }
+          return item;
+        });
         if (!exists) {
           state.items = [{ itemType: 'post', post }, ...state.items];
         }

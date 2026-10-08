@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Store } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
@@ -68,9 +69,9 @@ function MarketplacePage() {
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [imageIndex, setImageIndex] = useState(0);
-  const [buyQty, setBuyQty] = useState(1);
   const [searchParams] = useSearchParams();
   const focusOrderId = searchParams.get('order') || '';
+  const paymentFlag = searchParams.get('payment') || '';
   const [syncTick, setSyncTick] = useState(0);
   const selectedRef = useRef(null);
   const liveRef = useRef(live);
@@ -87,6 +88,11 @@ function MarketplacePage() {
     if (!accessToken) return;
     dispatch(clearMarketplaceMessage());
   }, [accessToken, dispatch]);
+
+  useEffect(() => {
+    if (!accessToken || (paymentFlag !== 'paid' && paymentFlag !== 'failed')) return;
+    setPanel('orders');
+  }, [accessToken, paymentFlag]);
 
   useEffect(() => {
     if (!accessToken || !focusOrderId) return;
@@ -130,20 +136,8 @@ function MarketplacePage() {
 
   const openDetail = async (externalId) => {
     setImageIndex(0);
-    setBuyQty(1);
     setActionError('');
     await dispatch(loadAdDetail(externalId));
-  };
-
-  const chosenQty = (ad) => {
-    const qty = Number(buyQty);
-    if (!Number.isInteger(qty) || qty < 1) {
-      return { error: 'Enter a valid quantity.' };
-    }
-    if (qty > Number(ad?.quantity)) {
-      return { error: `Only ${ad.quantity} available.` };
-    }
-    return { qty };
   };
 
   const saveListing = async (payload) => {
@@ -165,13 +159,12 @@ function MarketplacePage() {
 
   const addToCart = async (ad) => {
     setActionError('');
-    const picked = chosenQty(ad);
-    if (picked.error) {
-      setActionError(picked.error);
+    if (Number(ad?.quantity) < 1) {
+      setActionError('This listing is no longer available.');
       return;
     }
     try {
-      await marketplaceApi.addToCart({ listingId: ad.externalId, quantity: picked.qty }, accessToken);
+      await marketplaceApi.addToCart({ listingId: ad.externalId, quantity: 1 }, accessToken);
       dispatch(clearSelectedAd());
       setNotice('Added to cart.');
       setPanel('cart');
@@ -188,7 +181,25 @@ function MarketplacePage() {
         {error ? <Alert type="error" message={error} /> : null}
         {message ? <Alert type="info" message={message} /> : null}
         {notice ? <Alert type="info" message={notice} /> : null}
+        {paymentFlag === 'paid' ? <Alert type="info" message="JazzCash payment was verified. The seller can now confirm the order." /> : null}
+        {paymentFlag === 'failed' ? <Alert type="error" message="JazzCash payment was not accepted. You can try again from My orders. The seller was not notified." /> : null}
         {actionError ? <Alert type="error" message={actionError} /> : null}
+
+        <section className="overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
+          <div className="bg-[linear-gradient(135deg,color-mix(in_srgb,var(--fb-accent)_18%,var(--fb-surface)),color-mix(in_srgb,var(--fb-glow)_10%,var(--fb-surface)))] px-4 py-4 sm:px-5">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--fb-accent)] text-[color:var(--fb-on-accent)] shadow-[0_10px_24px_color-mix(in_srgb,var(--fb-accent)_35%,transparent)]">
+                <Store className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold tracking-tight text-slate-900">Marketplace</h2>
+                <p className="mt-0.5 text-xs leading-5 text-slate-500">
+                  Browse listings, your cart, and your orders.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <div className="flex flex-wrap gap-3">
           {[
@@ -593,17 +604,7 @@ function MarketplacePage() {
                       </button>
                     ) : (
                       <div className="w-full space-y-2">
-                        <label className="flex items-center gap-2 text-sm text-slate-700">
-                          Quantity
-                          <input
-                            type="number"
-                            min="1"
-                            max={selectedAd.quantity || 1}
-                            value={buyQty}
-                            onChange={(event) => setBuyQty(event.target.value)}
-                            className="w-20 rounded-lg border border-slate-300 px-2 py-2"
-                          />
-                        </label>
+                        <p className="text-sm text-slate-700">Quantity: 1</p>
                         <div className="flex flex-wrap gap-2">
                         <button
                           type="button"

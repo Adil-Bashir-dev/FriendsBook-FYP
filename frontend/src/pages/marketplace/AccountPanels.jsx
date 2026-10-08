@@ -12,11 +12,11 @@ function money(value) {
 }
 
 function paymentLabel(order) {
-  if (order.paymentMethod === 'cod' || order.paymentStatus === 'pay_on_delivery') return 'Pay on delivery';
-  if (order.paymentStatus === 'paid') return 'Online · paid';
-  if (order.paymentStatus === 'failed') return 'Online · failed';
+  if (order.paymentMethod === 'cod' || order.paymentStatus === 'pay_on_delivery') return 'Cash on delivery';
+  if (order.paymentStatus === 'paid') return 'JazzCash · paid';
+  if (order.paymentStatus === 'failed') return 'JazzCash · failed';
   if (order.paymentStatus === 'cancelled') return 'Payment cancelled';
-  return 'Online · pending';
+  return 'JazzCash · pending';
 }
 
 function orderWhen(value) {
@@ -82,8 +82,14 @@ function OrderCard({ order, accessToken, onChange }) {
           <p className="mt-1 text-slate-700">Your order has been confirmed and is expected to reach you within 3–5 days.</p>
         </div>
       ) : null}
-      {order.role === 'buyer' && order.status === 'pending' ? (
+      {order.role === 'buyer' && order.status === 'pending' && order.paymentMethod === 'online' && order.paymentStatus !== 'paid' ? (
+        <p className="mb-3 text-slate-600">JazzCash payment is not verified yet. The seller is notified only after a successful payment.</p>
+      ) : null}
+      {order.role === 'buyer' && order.status === 'pending' && order.paymentMethod !== 'online' ? (
         <p className="mb-3 text-slate-600">Waiting for the seller to confirm this order.</p>
+      ) : null}
+      {order.role === 'buyer' && order.status === 'pending' && order.paymentMethod === 'online' && order.paymentStatus === 'paid' ? (
+        <p className="mb-3 text-slate-600">Payment verified. Waiting for the seller to confirm this order.</p>
       ) : null}
       <div className="flex gap-3">
         {order.imageUrl ? <img src={order.imageUrl} alt="" className="h-16 w-16 rounded-lg object-cover" /> : null}
@@ -117,8 +123,23 @@ function OrderCard({ order, accessToken, onChange }) {
       </dl>
       {error ? <p className="mt-2 text-rose-600">{error}</p> : null}
       <div className="mt-3 flex flex-wrap gap-2">
-        {order.role === 'seller' && order.status === 'pending' ? (
+        {order.role === 'seller' && order.status === 'pending' && (order.paymentMethod !== 'online' || order.paymentStatus === 'paid') ? (
           <button type="button" disabled={busy} className="rounded-full bg-slate-900 px-3 py-1.5 font-medium text-white disabled:opacity-60" onClick={() => act(() => marketplaceApi.updateOrder(order.id, 'confirmed', accessToken))}>Confirm Order</button>
+        ) : null}
+        {order.role === 'buyer' && order.paymentMethod === 'online' && order.status === 'pending' && order.paymentStatus !== 'paid' ? (
+          <button
+            type="button"
+            disabled={busy}
+            className="rounded-full bg-slate-900 px-3 py-1.5 font-medium text-white disabled:opacity-60"
+            onClick={() => act(async () => {
+              const html = await marketplaceApi.jazzCashPage(order.id, accessToken);
+              document.open();
+              document.write(html);
+              document.close();
+            })}
+          >
+            Pay with JazzCash
+          </button>
         ) : null}
         {order.role === 'seller' && order.status === 'confirmed' ? (
           <button type="button" disabled={busy} className="rounded-full border px-3 py-1.5" onClick={() => act(() => marketplaceApi.updateOrder(order.id, 'cancelled', accessToken))}>Cancel</button>
@@ -384,6 +405,14 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
                 postalCode: form.postalCode.trim() || undefined,
                 paymentMethod: form.paymentMethod,
               }, accessToken);
+              const online = (result.orders || []).find((order) => order.paymentMethod === 'online' && order.paymentStatus === 'pending');
+              if (online) {
+                const html = await marketplaceApi.jazzCashPage(online.id, accessToken);
+                document.open();
+                document.write(html);
+                document.close();
+                return;
+              }
               setReceipt(result);
               setCheckoutOpen(false);
               await load();
@@ -420,21 +449,21 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
             <legend className="text-slate-600">Payment method</legend>
             <label className="flex items-center gap-2">
               <input type="radio" name="paymentMethod" checked={form.paymentMethod === 'online'} onChange={() => setForm({ ...form, paymentMethod: 'online' })} />
-              Online payment
+              Pay Online (JazzCash)
             </label>
             <label className="flex items-center gap-2">
               <input type="radio" name="paymentMethod" checked={form.paymentMethod === 'cod'} onChange={() => setForm({ ...form, paymentMethod: 'cod' })} />
-              Pay on delivery
+              Cash on Delivery
             </label>
           </fieldset>
           <p className="text-slate-500">
             {form.paymentMethod === 'online'
-              ? 'Online payment stays pending until a payment provider confirms it. This does not mark the order as paid.'
+              ? 'JazzCash charges the order total. The seller is notified only after the payment is verified. A smaller payment is not accepted.'
               : 'You will pay when the product arrives. No online payment is started.'}
           </p>
           <div className="flex gap-2">
             <button type="submit" disabled={submitting} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-60">
-              {submitting ? 'Placing order…' : 'Place order'}
+              {submitting ? 'Placing order…' : form.paymentMethod === 'online' ? 'Continue to JazzCash' : 'Place order'}
             </button>
             <button
               type="button"
