@@ -8,7 +8,10 @@ import { AppModule } from './app.module';
 import { StoryMediaAccess } from './modules/stories/story-media.access';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // rawBody keeps the exact request bytes on req.rawBody for SafePay webhook signatures; parsed bodies are unchanged.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    rawBody: true,
+  });
 
   const storyMedia = app.get(StoryMediaAccess);
   app.use('/uploads', (req: Request, res: Response, next: NextFunction) => {

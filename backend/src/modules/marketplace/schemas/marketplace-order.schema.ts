@@ -88,6 +88,21 @@ export class MarketplaceOrder {
   @Prop({ required: false, default: '' })
   jazzcashResponseMessage!: string;
 
+  /** 'safepay' for SafePay attempts. Older online orders without it were JazzCash. */
+  @Prop({ required: false })
+  paymentProvider?: string;
+
+  /** Latest SafePay tracker for this order. */
+  @Prop({ required: false })
+  safepayTracker?: string;
+
+  /** Every tracker issued for this order, so a late callback from an older attempt still matches. */
+  @Prop({ type: [String], required: false, default: undefined })
+  safepayTrackers?: string[];
+
+  @Prop({ required: false, default: '' })
+  safepayState!: string;
+
   @Prop({ required: false, default: 0 })
   paidAmount!: number;
 
@@ -100,5 +115,6 @@ export class MarketplaceOrder {
 
 export const MarketplaceOrderSchema = SchemaFactory.createForClass(MarketplaceOrder);
 MarketplaceOrderSchema.index({ txnRefNo: 1 }, { unique: true, sparse: true });
+MarketplaceOrderSchema.index({ safepayTrackers: 1 }, { sparse: true });
 MarketplaceOrderSchema.index({ buyerId: 1, createdAt: -1 });
 MarketplaceOrderSchema.index({ sellerId: 1, createdAt: -1 });

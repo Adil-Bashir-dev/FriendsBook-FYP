@@ -8,13 +8,11 @@ import {
   Post,
   Query,
   Req,
-  Res,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CheckoutDto } from './dto/checkout.dto';
@@ -157,14 +155,11 @@ export class MarketplaceController {
     return this.listingsService.removeFromCart(req.user.userId, listingId);
   }
 
-  @Get('payments/jazzcash/:orderId/start')
-  async startJazzCash(
-    @Req() req: AuthReq,
-    @Param('orderId') orderId: string,
-    @Res() res: Response,
-  ) {
-    const html = await this.listingsService.jazzCashPage(req.user.userId, orderId);
-    res.type('html').send(html);
+  /** Creates a SafePay session for the buyer's own pending online order and returns the hosted checkout URL. */
+  @Post('payments/safepay/:orderId/start')
+  startSafepay(@Req() req: AuthReq, @Param('orderId') orderId: string) {
+    this.rateLimiter.assertAllowed(req.user.userId);
+    return this.listingsService.startSafepay(req.user.userId, orderId);
   }
 
   @Post('orders/checkout')

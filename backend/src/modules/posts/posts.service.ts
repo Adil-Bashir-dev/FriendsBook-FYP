@@ -128,14 +128,40 @@ export class PostsService {
         : '';
 
     const mediaUrls = media.map((m) => m.url);
+    // Images and video (through sampled frames) are moderated, not only the text.
     const decision = await this.moderationService.evaluateForPublish({
-      contentType: mediaType === PostMediaType.IMAGE ? 'image' : 'post',
+      contentType:
+        mediaType === PostMediaType.VIDEO
+          ? 'video'
+          : mediaType === PostMediaType.IMAGE
+            ? 'image'
+            : 'post',
       text,
-      mediaUrls: mediaType === PostMediaType.VIDEO ? [] : mediaUrls,
-      hasVideo: false,
+      mediaUrls,
+      hasVideo: mediaType === PostMediaType.VIDEO,
+      authorId,
     });
 
     if (decision.outcome === 'REJECT') {
+      // Kept (hidden) for the moderation record; never shown anywhere.
+      if (!decision.videoBlocked) {
+        const rejected = await this.postModel.create({
+          authorId: new Types.ObjectId(authorId),
+          content: text,
+          backgroundColor: textBackground,
+          mediaUrls,
+          mediaType,
+          likes: [],
+          dislikes: [],
+          commentCount: 0,
+          isDeleted: false,
+          status: PostStatus.REJECTED,
+        });
+        await this.moderationService.attachContentId(
+          decision.queueId,
+          rejected._id.toString(),
+        );
+      }
       throw new BadRequestException({
         message: decision.message,
         moderation: {

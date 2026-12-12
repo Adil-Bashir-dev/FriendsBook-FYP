@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -21,7 +22,7 @@ import {
   ListingStatus,
 } from './schemas/listing.schema';
 import { ListingReview, ListingReviewDocument } from './schemas/listing-review.schema';
-import { JazzCashService } from './jazzcash.service';
+import { SAFEPAY_PAID_STATE, SafepayService } from './safepay.service';
 import { ListingView, ListingViewDocument } from './schemas/listing-view.schema';
 import {
   MarketplaceOrder,
@@ -65,8 +66,10 @@ export class ListingsService {
     private readonly mediaService: MediaService,
     private readonly notificationsService: NotificationsService,
     private readonly notificationsGateway: NotificationsGateway,
-    private readonly jazzCashService?: JazzCashService,
+    private readonly safepayService?: SafepayService,
   ) {}
+
+  private readonly logger = new Logger(ListingsService.name);
 
   async findPublic(input: {
     category?: string;
@@ -282,7 +285,7 @@ export class ListingsService {
       if (lines.length !== 1) {
         throw new BadRequestException('Pay Online is for one product.');
       }
-      this.requireJazzCash().assertConfigured();
+      this.requireSafepay().assertConfigured();
     }
     const orders = [];
     for (const line of lines) {
@@ -322,10 +325,15 @@ export class ListingsService {
     return { order: await this.toOrder(doc, userId) };
   }
 
-  async jazzCashPage(userId: string, orderId: string) {
-    const order = await this.requireBuyerOrder(userId, orderId);
+  /**
+   * Starts (or retries) a SafePay payment for one pending online order.
+   * The amount always comes from the saved order, never from the client.
+   */
+  async startSafepay(userId: string, orderId: string) {
+    const safepay = this.requireSafepay();
+    let order = await this.requireBuyerOrder(userId, orderId);
     if (order.paymentMethod !== PaymentMethod.ONLINE) {
-      throw new BadRequestException('This order is not a JazzCash payment.');
+      throw new BadRequestException('This order is paid on delivery.');
     }
     if (order.status !== OrderStatus.PENDING) {
       throw new BadRequestException('This order can no longer be paid.');
@@ -333,102 +341,196 @@ export class ListingsService {
     if (order.paymentStatus === PaymentStatus.PAID) {
       throw new BadRequestException('This order is already paid.');
     }
-    this.requireJazzCash().assertConfigured();
-    if (order.paymentStatus === PaymentStatus.FAILED || order.stockHeld === false) {
-      await this.reserveHeldUnit(order);
-    }
-    let txnRefNo = order.txnRefNo;
-    if (!txnRefNo || order.paymentStatus === PaymentStatus.FAILED) {
-      txnRefNo = this.requireJazzCash().createTxnRef();
-      await this.orderModel.updateOne(
-        { _id: order._id, paymentStatus: { $in: [PaymentStatus.PENDING, PaymentStatus.FAILED] } },
-        { $set: { txnRefNo, paymentStatus: PaymentStatus.PENDING, stockHeld: true } },
-      ).exec();
-    }
-    return this.requireJazzCash().checkoutForm({
-      totalPkr: order.total,
-      txnRefNo,
-      billReference: order._id.toString().slice(-12),
-      description: `FriendsBook ${order.title}`,
-      orderId: order._id.toString(),
-    });
-  }
+    safepay.assertConfigured();
 
-  async handleJazzCashReturn(payload: Record<string, string>) {
-    const txnRefNo = String(payload?.pp_TxnRefNo || '');
-    const order = txnRefNo
-      ? await this.orderModel.findOne({ txnRefNo }).exec()
-      : null;
-    const orderId = order?._id.toString() || String(payload?.ppmpf_1 || '');
-    const jazzCash = this.requireJazzCash();
-    const fail = (reason: string) => jazzCash.frontendResult('failed', orderId, reason);
-    if (!order || order.paymentMethod !== PaymentMethod.ONLINE) {
-      return fail('invalid');
+    // A retry after an earlier attempt that may have gone through: settle it instead of charging twice.
+    if (order.safepayTracker) {
+      const previous = await this.settleSafepay(order.safepayTracker, 'retry', orderId);
+      if (previous.result === 'paid') {
+        return { alreadyPaid: true, url: null };
+      }
+      order = await this.requireBuyerOrder(userId, orderId);
     }
-    if (!jazzCash.verifyReturn(payload)) {
-      return fail('invalid');
+
+    if (order.stockHeld === false) {
+      order = await this.reserveHeldUnit(order);
     }
-    if (String(payload.ppmpf_1 || order._id.toString()) !== order._id.toString()) {
-      return fail('invalid');
-    }
-    if (order.paymentStatus === PaymentStatus.PAID) {
-      return jazzCash.frontendResult('paid', order._id.toString());
-    }
-    const code = String(payload.pp_ResponseCode || '');
-    const message = String(payload.pp_ResponseMessage || '').slice(0, 200);
-    const retrieval = String(payload.pp_RetreivalReferenceNo || payload.pp_RetrievalReferenceNo || '').slice(0, 40);
-    if (!jazzCash.coversOrder(order.total, String(payload.pp_Amount || ''))) {
-      await this.failJazzCash(order, code || 'amount', 'Payment was less than the order total.');
-      return fail('underpaid');
-    }
-    if (!jazzCash.isSuccessfulCode(code)) {
-      await this.failJazzCash(order, code || 'failed', message || 'JazzCash did not confirm this payment.');
-      return fail('failed');
-    }
-    const paidAmount = Number(payload.pp_Amount);
-    const paid = await this.orderModel
+
+    const session = await safepay.startCheckout({
+      orderId: order._id.toString(),
+      totalPkr: order.total,
+    });
+    const saved = await this.orderModel
       .findOneAndUpdate(
         {
           _id: order._id,
-          txnRefNo,
           paymentMethod: PaymentMethod.ONLINE,
-          paymentStatus: PaymentStatus.PENDING,
+          paymentStatus: { $in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
           status: OrderStatus.PENDING,
         },
         {
           $set: {
+            paymentProvider: 'safepay',
+            safepayTracker: session.tracker,
+            safepayState: 'TRACKER_STARTED',
+            paymentStatus: PaymentStatus.PENDING,
+          },
+          $addToSet: { safepayTrackers: session.tracker },
+        },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!saved) {
+      throw new BadRequestException('This order can no longer be paid.');
+    }
+    return { alreadyPaid: false, url: session.url };
+  }
+
+  /**
+   * Single place where a SafePay result changes an order. Used by the return
+   * redirect, the cancel redirect, a retry, and signed webhooks. The state and
+   * amount always come from SafePay's server, never from query parameters.
+   * Safe to call repeatedly: only one call can move an order to paid.
+   */
+  async settleSafepay(
+    tracker: string,
+    source: 'return' | 'cancel' | 'webhook' | 'webhook-failed' | 'retry',
+    orderHint = '',
+  ): Promise<{ result: 'paid' | 'failed' | 'cancelled' | 'pending'; orderId: string }> {
+    const safepay = this.requireSafepay();
+    const cleanTracker = String(tracker || '').trim();
+    const order = /^track_[A-Za-z0-9-]{8,80}$/.test(cleanTracker)
+      ? await this.orderModel.findOne({ safepayTrackers: cleanTracker }).exec()
+      : null;
+    const hintId = Types.ObjectId.isValid(orderHint) ? orderHint : '';
+    if (!order || order.paymentMethod !== PaymentMethod.ONLINE) {
+      return { result: source === 'cancel' ? 'cancelled' : 'failed', orderId: hintId };
+    }
+    const orderId = order._id.toString();
+    if (order.paymentStatus === PaymentStatus.PAID) {
+      return { result: 'paid', orderId };
+    }
+
+    const payment = await safepay.fetchPayment(cleanTracker);
+
+    if (payment.state === SAFEPAY_PAID_STATE) {
+      const expected = safepay.toMinorUnits(order.total);
+      if (
+        (payment.amount !== null && payment.amount < expected) ||
+        (payment.currency !== null && payment.currency.toUpperCase() !== 'PKR')
+      ) {
+        this.logger.warn(
+          `SafePay amount mismatch for order ${orderId}: expected ${expected} PKR, got ${payment.amount} ${payment.currency}`,
+        );
+        await this.failSafepay(order, cleanTracker, 'AMOUNT_MISMATCH');
+        return { result: 'failed', orderId };
+      }
+      return this.markSafepayPaid(order, cleanTracker, payment.state);
+    }
+
+    if (source === 'cancel' || source === 'webhook-failed') {
+      // Only the attempt that is still current may release stock; a stale attempt must not undo a newer one.
+      await this.failSafepay(order, cleanTracker, payment.state || 'NOT_PAID');
+      return { result: source === 'cancel' ? 'cancelled' : 'failed', orderId };
+    }
+    // The buyer came back but SafePay has not confirmed yet. Keep the stock; a webhook or retry settles it.
+    return { result: 'pending', orderId };
+  }
+
+  private async markSafepayPaid(
+    order: MarketplaceOrderDocument,
+    tracker: string,
+    state: string,
+  ): Promise<{ result: 'paid' | 'failed'; orderId: string }> {
+    const orderId = order._id.toString();
+    let current = order;
+    if (current.stockHeld === false) {
+      // The attempt was released (cancel or failure) and then paid after all: take the unit back.
+      try {
+        current = await this.reserveHeldUnit(current);
+      } catch {
+        this.logger.error(
+          `SafePay paid order ${orderId} (tracker ${tracker}) but the item is no longer in stock. Refund needed.`,
+        );
+        await this.orderModel
+          .updateOne({ _id: current._id }, { $set: { safepayState: `${state}_NO_STOCK` } })
+          .exec();
+        return { result: 'failed', orderId };
+      }
+    }
+    const paid = await this.orderModel
+      .findOneAndUpdate(
+        {
+          _id: current._id,
+          paymentMethod: PaymentMethod.ONLINE,
+          paymentStatus: { $in: [PaymentStatus.PENDING, PaymentStatus.FAILED] },
+          status: OrderStatus.PENDING,
+          stockHeld: { $ne: false },
+        },
+        {
+          $set: {
             paymentStatus: PaymentStatus.PAID,
-            paidAmount,
+            paymentProvider: 'safepay',
+            paidAmount: current.total,
             paidAt: new Date(),
-            jazzcashResponseCode: code,
-            jazzcashResponseMessage: message,
-            jazzcashRetrievalRef: retrieval,
+            safepayTracker: tracker,
+            safepayState: state,
           },
         },
         { returnDocument: 'after' },
       )
       .exec();
     if (!paid) {
-      const current = await this.orderModel.findById(order._id).exec();
-      if (current?.paymentStatus === PaymentStatus.PAID) {
-        return jazzCash.frontendResult('paid', order._id.toString());
+      const latest = await this.orderModel.findById(current._id).exec();
+      if (latest?.paymentStatus === PaymentStatus.PAID) {
+        return { result: 'paid', orderId };
       }
-      return fail('failed');
+      this.logger.error(
+        `SafePay paid order ${orderId} (tracker ${tracker}) but the order is ${latest?.status}. Refund needed.`,
+      );
+      return { result: 'failed', orderId };
     }
+    // Exactly one caller reaches this point per order, so the seller is notified once.
+    const buyer = await this.usersService.findById(paid.buyerId.toString());
     await this.notify(
       paid.sellerId.toString(),
       paid.buyerId.toString(),
-      paid._id.toString(),
-      `New order received for ${paid.title}.`,
+      orderId,
+      `New order received for ${paid.title}. ${buyer?.fullName || paid.buyerName || 'A buyer'} paid PKR ${Number(paid.total).toLocaleString()} online.`,
     );
     this.broadcastMarket({
       type: 'order',
       listingId: paid.listingId.toString(),
-      orderId: paid._id.toString(),
+      orderId,
       status: paid.status,
       paymentStatus: paid.paymentStatus,
     });
-    return jazzCash.frontendResult('paid', paid._id.toString());
+    return { result: 'paid', orderId };
+  }
+
+  private async failSafepay(order: MarketplaceOrderDocument, tracker: string, state: string) {
+    const failed = await this.orderModel
+      .findOneAndUpdate(
+        {
+          _id: order._id,
+          paymentMethod: PaymentMethod.ONLINE,
+          paymentStatus: PaymentStatus.PENDING,
+          safepayTracker: tracker,
+        },
+        { $set: { paymentStatus: PaymentStatus.FAILED, safepayState: state.slice(0, 60) } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!failed) return;
+    const restored = await this.releaseStock(failed);
+    this.broadcastMarket({
+      type: 'order',
+      listingId: failed.listingId.toString(),
+      orderId: failed._id.toString(),
+      status: failed.status,
+      paymentStatus: failed.paymentStatus,
+      ...(restored ? { quantity: restored.quantity, listingStatus: restored.status } : {}),
+    });
   }
 
   async updateStatus(userId: string, id: string, status: string) {
@@ -601,7 +703,7 @@ export class ListingsService {
       paymentStatus: delivery.paymentStatus,
       stockHeld: true,
       ...(delivery.paymentMethod === PaymentMethod.ONLINE
-        ? { txnRefNo: this.requireJazzCash().createTxnRef() }
+        ? { paymentProvider: 'safepay' }
         : {}),
     });
     if (delivery.paymentMethod === PaymentMethod.COD) {
@@ -622,11 +724,11 @@ export class ListingsService {
     return this.toOrder(order, userId);
   }
 
-  private requireJazzCash() {
-    if (!this.jazzCashService) {
-      throw new ServiceUnavailableException('JazzCash is not configured.');
+  private requireSafepay() {
+    if (!this.safepayService) {
+      throw new ServiceUnavailableException('SafePay is not configured.');
     }
-    return this.jazzCashService;
+    return this.safepayService;
   }
 
   private async requireBuyerOrder(userId: string, orderId: string) {
@@ -678,28 +780,6 @@ export class ListingsService {
       throw new BadRequestException('This payment is already in progress.');
     }
     return claimed;
-  }
-
-  private async failJazzCash(order: MarketplaceOrderDocument, code: string, message: string) {
-    const failed = await this.orderModel
-      .findOneAndUpdate(
-        {
-          _id: order._id,
-          paymentMethod: PaymentMethod.ONLINE,
-          paymentStatus: PaymentStatus.PENDING,
-        },
-        {
-          $set: {
-            paymentStatus: PaymentStatus.FAILED,
-            jazzcashResponseCode: code.slice(0, 20),
-            jazzcashResponseMessage: message.slice(0, 200),
-          },
-        },
-        { returnDocument: 'after' },
-      )
-      .exec();
-    if (!failed) return;
-    await this.releaseStock(failed);
   }
 
   private async releaseStock(order: MarketplaceOrderDocument) {
@@ -997,6 +1077,10 @@ export class ListingsService {
       postalCode: doc.postalCode || '',
       paymentMethod: doc.paymentMethod || PaymentMethod.COD,
       paymentStatus: doc.paymentStatus || PaymentStatus.PENDING,
+      paymentProvider:
+        doc.paymentMethod !== PaymentMethod.ONLINE
+          ? ''
+          : doc.paymentProvider || (doc.txnRefNo ? 'jazzcash' : 'safepay'),
       deliveryEstimate: confirmed ? '3–5 days' : '',
       buyerPicture: buyer?.profilePicture || '',
       buyerId: doc.buyerId.toString(),

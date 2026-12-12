@@ -295,7 +295,8 @@ describe('StoriesService', () => {
     expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
   });
 
-  it('rejects UNSAFE without creating a story', async () => {
+  it('rejects UNSAFE, keeping only a hidden REJECTED story record', async () => {
+    storyModel.create.mockResolvedValueOnce({ _id: new Types.ObjectId() });
     moderationService.evaluateForPublish.mockResolvedValue({
       outcome: 'REJECT',
       verdict: 'UNSAFE',
@@ -306,7 +307,8 @@ describe('StoriesService', () => {
     await expect(service.createStory(userId, pngFile)).rejects.toBeInstanceOf(
       BadRequestException,
     );
-    expect(storyModel.create).not.toHaveBeenCalled();
+    expect(storyModel.create).toHaveBeenCalledTimes(1);
+    expect(storyModel.create.mock.calls[0][0]).toMatchObject({ status: 'REJECTED' });
   });
 
   it('groups multiple segments into one author ring (D1=C)', async () => {

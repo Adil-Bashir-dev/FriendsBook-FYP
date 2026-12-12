@@ -44,3 +44,5 @@ frontend/dist/
 
 # Local media uploads (M4 D5=A)
 backend/uploads/
+# Media removed by moderation (kept for audit, never served)
+backend/moderation-quarantine/

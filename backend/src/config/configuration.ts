@@ -71,10 +71,35 @@ export default () => ({
     videoEnabled:
       (process.env.AI_MODERATION_VIDEO_ENABLED ?? 'false').toLowerCase() ===
       'true',
+    // AI_MODERATION_PROVIDER=openai: OpenAI moderation API (text + images; video via sampled frames).
+    openaiApiKey: process.env.OPENAI_API_KEY ?? '',
+    openaiModel: process.env.OPENAI_MODERATION_MODEL ?? 'omni-moderation-latest',
+    /** Time limit when images or video frames are checked (text-only uses timeoutMs). */
+    mediaTimeoutMs: parseInt(process.env.AI_MODERATION_MEDIA_TIMEOUT_MS ?? '60000', 10),
+    /** Frames sampled evenly across each video. */
+    videoFrames: parseInt(process.env.AI_MODERATION_VIDEO_FRAMES ?? '6', 10),
+    /** Severe categories at or above this score (0-100) suspend the account. */
+    suspendThreshold: parseInt(process.env.AI_MODERATION_SUSPEND_THRESHOLD ?? '85', 10),
+    /** How often content held because the provider failed is checked again. */
+    retryIntervalMs: parseInt(process.env.AI_MODERATION_RETRY_INTERVAL_MS ?? '120000', 10),
   },
   marketplace: {
     // M8 D1=D: mock (default) | external (swappable stub)
     provider: process.env.MARKETPLACE_PROVIDER ?? 'mock',
+  },
+  safepay: {
+    // Server-side only. Never expose these to the React app.
+    apiKey: process.env.SAFEPAY_API_KEY ?? '',
+    secretKey: process.env.SAFEPAY_SECRET_KEY ?? '',
+    webhookSecret: process.env.SAFEPAY_WEBHOOK_SECRET ?? '',
+    environment: process.env.SAFEPAY_ENVIRONMENT ?? 'sandbox',
+    apiBase: process.env.SAFEPAY_API_BASE ?? 'https://sandbox.api.getsafepay.com',
+    returnUrl:
+      process.env.SAFEPAY_RETURN_URL ??
+      `http://localhost:${process.env.PORT ?? '3000'}/api/marketplace/payments/safepay/return`,
+    cancelUrl:
+      process.env.SAFEPAY_CANCEL_URL ??
+      `http://localhost:${process.env.PORT ?? '3000'}/api/marketplace/payments/safepay/cancel`,
   },
 });
 

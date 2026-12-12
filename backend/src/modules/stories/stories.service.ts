@@ -199,9 +199,30 @@ export class StoriesService implements OnModuleInit {
       text: params.moderationText,
       mediaUrls: params.mediaUrl ? [params.mediaUrl] : [],
       hasVideo: params.mediaType === StoryMediaType.VIDEO,
+      authorId: params.authorId,
     });
 
     if (decision.outcome === 'REJECT') {
+      // Kept (hidden) for the moderation record; never shown anywhere.
+      if (!decision.videoBlocked) {
+        const rejected = await this.storyModel.create({
+          authorId: new Types.ObjectId(params.authorId),
+          mediaUrl: params.mediaUrl,
+          mediaType: params.mediaType,
+          caption: params.caption,
+          backgroundColor: params.backgroundColor || '',
+          ...(params.durationSeconds !== undefined
+            ? { durationSeconds: params.durationSeconds }
+            : {}),
+          viewers: [],
+          expiresAt: new Date(Date.now() + STORY_TTL_HOURS * 60 * 60 * 1000),
+          status: StoryStatus.REJECTED,
+        });
+        await this.moderationService.attachContentId(
+          decision.queueId,
+          rejected._id.toString(),
+        );
+      }
       throw new BadRequestException({
         message: decision.message,
         moderation: {

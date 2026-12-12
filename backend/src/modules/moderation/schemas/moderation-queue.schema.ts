@@ -59,6 +59,14 @@ export class ModerationQueue {
   @Prop({ required: false, default: '' })
   reason!: string;
 
+  /** Re-check attempts for content held because the provider was unavailable. */
+  @Prop({ required: true, default: 0 })
+  retryAttempts!: number;
+
+  /** Claimed by a re-check until this time, so one item is never processed twice at once. */
+  @Prop({ required: false })
+  lockedUntil?: Date;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

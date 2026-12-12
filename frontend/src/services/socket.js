@@ -82,6 +82,12 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('story:deleted', (payload) => {
     handlersRef.onStoryDeleted?.(payload);
   });
+  socket.on('moderation:update', (payload) => {
+    handlersRef.onModerationUpdate?.(payload);
+  });
+  socket.on('account:suspended', (payload) => {
+    handlersRef.onAccountSuspended?.(payload);
+  });
   socket.on('friend:removed', (payload) => {
     handlersRef.onFriendRemoved?.(payload);
   });

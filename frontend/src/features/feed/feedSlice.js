@@ -449,6 +449,22 @@ const feedSlice = createSlice({
       if (!postId) return;
       removeStoredPost(state, postId);
     },
+    /** Server re-check of held content: removed items leave the author's view at once. */
+    moderationUpdated(state, action) {
+      const { contentId, contentType, status, message } = action.payload || {};
+      if (!contentId) return;
+      if (status === 'rejected') {
+        if (contentType === 'post') removeStoredPost(state, contentId);
+        if (contentType === 'reel') {
+          state.items = state.items.filter(
+            (item) => !(item.itemType === 'reel' && item.reel?.id === contentId),
+          );
+        }
+        state.error = message || null;
+      } else if (status === 'published') {
+        state.info = message || null;
+      }
+    },
     reelEngagementUpdated(state, action) {
       const { reelId, likeCount, commentCount, shareCount, likes, currentUserId, sharerId } =
         action.payload || {};
@@ -725,6 +741,7 @@ export const {
   reactionUpdated,
   commentReceived,
   postDeleted,
+  moderationUpdated,
   reelEngagementUpdated,
   reelCommentReceived,
   reelDeleted,

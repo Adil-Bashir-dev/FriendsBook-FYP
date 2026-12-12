@@ -403,6 +403,13 @@ export class AuthService {
   }
 
   private assertAccountAccessible(user: UserDocument) {
+    if (user.suspendedAt) {
+      throw new ForbiddenException({
+        message:
+          'Your account has been temporarily suspended for violating the FriendsBook Community Guidelines. You cannot log in while the suspension is active. Check your email for details and how to request a review.',
+        code: 'ACCOUNT_SUSPENDED',
+      });
+    }
     if (!user.isActive) {
       throw new ForbiddenException('This user is unavailable.');
     }

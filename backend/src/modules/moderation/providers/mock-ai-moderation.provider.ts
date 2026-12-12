@@ -10,6 +10,7 @@ import {
  *
  * Control outcomes via text markers (case-insensitive):
  * - __MOCK_UNSAFE__
+ * - __MOCK_SEVERE__   (severe, high-confidence violation: suspends the author)
  * - __MOCK_LOW__
  * - __MOCK_TIMEOUT__  (simulates hang until caller timeout)
  * - __MOCK_UNAVAILABLE__
@@ -37,12 +38,25 @@ export class MockAiModerationProvider implements AiModerationProvider {
       };
     }
 
+    if (haystack.includes('__mock_severe__')) {
+      return {
+        status: 'OK',
+        verdict: 'UNSAFE',
+        confidenceScore: 97,
+        reason: 'Mock provider flagged a severe violation',
+        categories: ['harassment/threatening'],
+        categoryScores: { 'harassment/threatening': 97 },
+      };
+    }
+
     if (haystack.includes('__mock_unsafe__')) {
       return {
         status: 'OK',
         verdict: 'UNSAFE',
         confidenceScore: 95,
         reason: 'Mock provider flagged unsafe content',
+        categories: ['harassment'],
+        categoryScores: { harassment: 95 },
       };
     }
 
@@ -64,6 +78,13 @@ export class MockAiModerationProvider implements AiModerationProvider {
         verdict: 'UNSAFE',
         confidenceScore: 92,
         reason: 'Mock keyword/vision rule matched unsafe material',
+        categories: [
+          /\bhate\b/.test(haystack)
+            ? 'hate'
+            : /\bexplicit\b/.test(haystack)
+              ? 'sexual'
+              : 'violence',
+        ],
       };
     }
 

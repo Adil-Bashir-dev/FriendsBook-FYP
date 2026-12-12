@@ -212,7 +212,8 @@ describe('PostsService', () => {
     );
   });
 
-  it('rejects unsafe posts without creating a Post document (D6)', async () => {
+  it('rejects unsafe posts, keeping only a hidden REJECTED record', async () => {
+    postModel.create.mockResolvedValueOnce({ _id: new Types.ObjectId() });
     moderationService.evaluateForPublish.mockResolvedValue({
       outcome: 'REJECT',
       verdict: 'UNSAFE',
@@ -225,7 +226,9 @@ describe('PostsService', () => {
     await expect(service.createPost(userId, 'bad', [])).rejects.toBeInstanceOf(
       BadRequestException,
     );
-    expect(postModel.create).not.toHaveBeenCalled();
+    expect(postModel.create).toHaveBeenCalledTimes(1);
+    expect(postModel.create.mock.calls[0][0]).toMatchObject({ status: 'REJECTED' });
+    expect(moderationService.evaluateForPublish.mock.calls[0][0]).toMatchObject({ authorId: userId });
     expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
   });
 

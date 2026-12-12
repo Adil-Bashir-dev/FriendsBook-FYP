@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AuthLayout from '../components/auth/AuthLayout';
 import { clearAuthMessages, loginUser } from '../features/auth/authSlice';
@@ -11,6 +11,17 @@ function LoginPage() {
   const navigate = useNavigate();
   const { status, error, info } = useSelector((state) => state.auth);
   const [form, setForm] = useState({ email: '', password: '' });
+  const [searchParams] = useSearchParams();
+  // Set when a live session was ended by a suspension, or by the Google sign-in redirect.
+  const [accountNotice] = useState(() => {
+    const stored = sessionStorage.getItem('fb_account_notice');
+    if (stored) sessionStorage.removeItem('fb_account_notice');
+    if (stored) return stored;
+    return searchParams.get('notice') === 'suspended'
+      ? 'Your account has been temporarily suspended for violating the FriendsBook Community Guidelines. You cannot log in while the suspension is active. Check your email for details and how to request a review.'
+      : '';
+  });
+  const suspended = Boolean(error && /suspended/i.test(error));
 
   useEffect(() => {
     if (!info) return undefined;
@@ -35,7 +46,8 @@ function LoginPage() {
 
   return (
     <AuthLayout title="Login" subtitle="Sign in with email/password or Google.">
-      <Alert type="error" message={error} />
+      <Alert type="warning" message={accountNotice} persistent />
+      <Alert type="error" message={error} persistent={suspended} />
       <Alert type="success" message={info} />
 
       <form className="space-y-3" onSubmit={onSubmit}>

@@ -1,5 +1,6 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { marketplaceApi } from '../../services/api';
+import { withFreshToken } from './freshToken';
 
 const initialState = {
   ads: [],
@@ -31,13 +32,19 @@ function getToken(getState) {
   return getState().auth.accessToken;
 }
 
+// Live updates can trigger these reloads after the access token has expired.
+function withAuth(getState, dispatch, call) {
+  const { accessToken, refreshToken } = getState().auth;
+  return withFreshToken(call, { accessToken, refreshToken, dispatch });
+}
+
 export const loadMarketplaceAds = createAsyncThunk(
   'marketplace/loadAds',
-  async (arg, { getState, rejectWithValue }) => {
+  async (arg, { getState, dispatch, rejectWithValue }) => {
     try {
       const { filters, page, limit } = getState().marketplace;
       if (filters.q?.trim()) {
-        return await marketplaceApi.searchAds(
+        return await withAuth(getState, dispatch, (token) => marketplaceApi.searchAds(
           {
             q: filters.q,
             category: filters.category || undefined,
@@ -46,10 +53,10 @@ export const loadMarketplaceAds = createAsyncThunk(
             page,
             limit,
           },
-          getToken(getState),
-        );
+          token,
+        ));
       }
-      return await marketplaceApi.listAds(
+      return await withAuth(getState, dispatch, (token) => marketplaceApi.listAds(
         {
           category: filters.category || undefined,
           location: filters.location || undefined,
@@ -57,8 +64,8 @@ export const loadMarketplaceAds = createAsyncThunk(
           page,
           limit,
         },
-        getToken(getState),
-      );
+        token,
+      ));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -78,9 +85,9 @@ export const loadTrending = createAsyncThunk(
 
 export const loadAdDetail = createAsyncThunk(
   'marketplace/loadDetail',
-  async (externalId, { getState, rejectWithValue }) => {
+  async (externalId, { getState, dispatch, rejectWithValue }) => {
     try {
-      return await marketplaceApi.getAd(externalId, getToken(getState));
+      return await withAuth(getState, dispatch, (token) => marketplaceApi.getAd(externalId, token));
     } catch (error) {
       return rejectWithValue(error.message);
     }

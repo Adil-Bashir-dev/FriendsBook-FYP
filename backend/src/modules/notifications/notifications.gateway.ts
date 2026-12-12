@@ -1,6 +1,8 @@
 import { Inject, Logger, forwardRef } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
 import {
   OnGatewayConnection,
   OnGatewayDisconnect,
@@ -9,6 +11,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { FriendsService } from '../friends/friends.service';
+import { User, UserDocument } from '../users/schemas/user.schema';
 
 type JwtPayload = {
   sub: string;
@@ -38,6 +41,8 @@ export class NotificationsGateway
     private readonly configService: ConfigService,
     @Inject(forwardRef(() => FriendsService))
     private readonly friendsService: FriendsService,
+    @InjectModel(User.name)
+    private readonly userModel?: Model<UserDocument>,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -61,6 +66,18 @@ export class NotificationsGateway
       if (!userId) {
         client.disconnect(true);
         return;
+      }
+
+      // Suspended or deactivated accounts cannot open a realtime session.
+      if (this.userModel) {
+        const account = await this.userModel
+          .findById(userId)
+          .select('isActive')
+          .lean();
+        if (!account || account.isActive === false) {
+          client.disconnect(true);
+          return;
+        }
       }
 
       client.data.userId = userId;
@@ -115,6 +132,17 @@ export class NotificationsGateway
   }
 
   /** People with a live socket. Used so Marketplace stays current without a new gateway. */
+  /** Tells every open session of this user why, then closes them (account suspension). */
+  disconnectUser(userId: string, event: string, payload: unknown) {
+    if (!this.server) return;
+    const room = this.userRoom(userId);
+    this.server.to(room).emit(event, payload);
+    // Give the client a moment to receive the event before the sockets close.
+    setTimeout(() => {
+      this.server.in(room).disconnectSockets(true);
+    }, 500);
+  }
+
   emitToOnlineUsers(event: string, payload: unknown) {
     this.emitToUsers([...this.socketsByUser.keys()], event, payload);
   }

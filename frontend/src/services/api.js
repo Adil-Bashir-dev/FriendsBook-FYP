@@ -380,23 +380,9 @@ export const marketplaceApi = {
     request(`/marketplace/cart/${listingId}`, { method: 'DELETE', accessToken }),
   checkout: (body, accessToken) =>
     request('/marketplace/orders/checkout', { method: 'POST', body, accessToken }),
-  jazzCashPage: async (orderId, accessToken) => {
-    const response = await fetch(`${API_BASE_URL}/marketplace/payments/jazzcash/${orderId}/start`, {
-      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      let message = 'JazzCash could not start.';
-      try {
-        const data = JSON.parse(text);
-        message = Array.isArray(data.message) ? data.message.join(', ') : data.message || message;
-      } catch {
-        if (text) message = text;
-      }
-      throw new Error(message);
-    }
-    return text;
-  },
+  /** Returns { url } for the SafePay hosted checkout, or { alreadyPaid: true }. */
+  startSafepay: (orderId, accessToken) =>
+    request(`/marketplace/payments/safepay/${orderId}/start`, { method: 'POST', accessToken }),
   myOrders: (accessToken) => request('/marketplace/orders', { accessToken }),
   mySales: (accessToken) => request('/marketplace/sales', { accessToken }),
   getOrder: (id, accessToken) => request(`/marketplace/orders/${id}`, { accessToken }),

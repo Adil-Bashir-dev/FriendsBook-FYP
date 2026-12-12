@@ -64,6 +64,7 @@ export class ReelsService {
       contentType: 'reel',
       text,
       hasVideo: true,
+      authorId,
     });
     if (preflight.outcome !== 'PUBLISH') {
       throw new BadRequestException({
@@ -91,9 +92,26 @@ export class ReelsService {
       text,
       mediaUrls: [stored.url],
       hasVideo: true,
+      authorId,
     });
 
     if (decision.outcome === 'REJECT') {
+      // Kept (hidden) for the moderation record; never shown anywhere.
+      if (!decision.videoBlocked) {
+        const rejected = await this.reelModel.create({
+          authorId: new Types.ObjectId(authorId),
+          caption: text,
+          videoUrl: stored.url,
+          likes: [],
+          views: 0,
+          isDeleted: false,
+          status: ReelStatus.REJECTED,
+        });
+        await this.moderationService.attachContentId(
+          decision.queueId,
+          rejected._id.toString(),
+        );
+      }
       throw new BadRequestException({
         message: decision.message,
         moderation: {

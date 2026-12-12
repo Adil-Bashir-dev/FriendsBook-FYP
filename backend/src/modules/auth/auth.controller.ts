@@ -89,8 +89,22 @@ export class AuthController {
     },
     @Res() res: Response,
   ) {
-    const result = await this.authService.validateGoogleProfile(req.user);
     const frontendUrl = this.configService.get<string>('frontendUrl');
+    let result: Awaited<ReturnType<AuthService['validateGoogleProfile']>>;
+    try {
+      result = await this.authService.validateGoogleProfile(req.user);
+    } catch (error) {
+      // A suspended account gets no tokens; send it back to the login page with the notice.
+      const body = (error as { getResponse?: () => unknown })?.getResponse?.();
+      if (
+        (body as { code?: string } | undefined)?.code === 'ACCOUNT_SUSPENDED'
+      ) {
+        const loginUrl = new URL('/login', frontendUrl);
+        loginUrl.searchParams.set('notice', 'suspended');
+        return res.redirect(loginUrl.toString());
+      }
+      throw error;
+    }
     const redirectUrl = new URL('/auth/google/callback', frontendUrl);
     redirectUrl.searchParams.set('accessToken', result.accessToken);
     redirectUrl.searchParams.set('refreshToken', result.refreshToken);

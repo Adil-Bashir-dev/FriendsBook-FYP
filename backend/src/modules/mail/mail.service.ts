@@ -36,7 +36,9 @@ export class MailService {
         : 'FriendsBook - Email Verification OTP';
     const body = `Your FriendsBook OTP is: ${otp}\n\nThis code expires in ${OTP_EXPIRY_MINUTES} minutes. If you did not request it, you can ignore this email.`;
     const heading =
-      purpose === 'password_reset' ? 'Reset your password' : 'Verify your email';
+      purpose === 'password_reset'
+        ? 'Reset your password'
+        : 'Verify your email';
     const intro =
       purpose === 'password_reset'
         ? 'Use this code to reset your FriendsBook password.'
@@ -77,6 +79,142 @@ export class MailService {
       text: body,
     });
   }
+
+  /**
+   * Community Guidelines notice after a moderation enforcement action.
+   * Returns false when SMTP is not configured (nothing was sent); throws if sending fails.
+   */
+  async sendModerationNoticeEmail(
+    to: string,
+    notice: ModerationNotice,
+  ): Promise<boolean> {
+    if (!this.transporter) {
+      this.logger.warn('Moderation notice not sent: SMTP is not configured.');
+      return false;
+    }
+    const from = this.configService.get<string>('mail.from');
+    await this.transporter.sendMail({
+      from,
+      to,
+      subject:
+        'Important: Community Guidelines Violation — FriendsBook Account Notice',
+      text: moderationNoticeText(notice),
+      html: moderationNoticeHtml(notice, from || ''),
+    });
+    return true;
+  }
+}
+
+export type ModerationNotice = {
+  fullName: string;
+  /** e.g. "post", "story", "reel" */
+  contentLabel: string;
+  categoryLabel: string;
+  explanation: string;
+  contentRemoved: boolean;
+  accountSuspended: boolean;
+};
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function moderationNoticeText(n: ModerationNotice) {
+  const lines = [
+    `Hello ${n.fullName},`,
+    '',
+    `Your recent ${n.contentLabel} on FriendsBook did not meet our Community Guidelines.`,
+    '',
+    `Violation category: ${n.categoryLabel}`,
+    `What we detected: ${n.explanation}`,
+    '',
+    n.contentRemoved
+      ? `Action taken: the ${n.contentLabel} has been removed and is no longer visible to anyone.`
+      : '',
+    n.accountSuspended
+      ? 'Your account has been temporarily suspended. While the suspension is active you cannot log in or use FriendsBook. Your friends, followers, messages and other account data have not been deleted.'
+      : 'Your account remains active. Repeated or serious violations may lead to a suspension.',
+    '',
+    'If you believe this decision is a mistake, reply to this email to request a review. Our team will look at it and let you know the outcome.',
+    '',
+    'Thank you for helping keep FriendsBook a safe and respectful community.',
+    'FriendsBook Moderation Team',
+  ];
+  return lines
+    .filter((line, i, all) => !(line === '' && all[i - 1] === ''))
+    .join('\n');
+}
+
+function moderationNoticeHtml(n: ModerationNotice, replyTo: string) {
+  const name = escapeHtml(n.fullName);
+  const content = escapeHtml(n.contentLabel);
+  const row = (label: string, value: string) => `
+                <tr>
+                  <td style="padding:10px 0;border-top:1px solid #e2e8f0;font-size:13px;color:#64748b;width:42%;vertical-align:top;">${label}</td>
+                  <td style="padding:10px 0;border-top:1px solid #e2e8f0;font-size:14px;color:#0f172a;font-weight:600;vertical-align:top;">${value}</td>
+                </tr>`;
+  const status = n.accountSuspended
+    ? `<div style="margin:20px 0 0;padding:14px 16px;border-radius:12px;background:#fff1f2;border:1px solid #fecdd3;">
+                <p style="margin:0 0 4px;font-size:14px;font-weight:700;color:#9f1239;">Your account is temporarily suspended</p>
+                <p style="margin:0;font-size:14px;line-height:1.55;color:#881337;">While this restriction is active you cannot log in or use FriendsBook. Your friends, followers, messages and other account data have <strong>not</strong> been deleted.</p>
+              </div>`
+    : `<div style="margin:20px 0 0;padding:14px 16px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;">
+                <p style="margin:0;font-size:14px;line-height:1.55;color:#334155;">Your account remains active. Repeated or serious violations may lead to a suspension.</p>
+              </div>`;
+  const reply = replyTo
+    ? `reply to this email (${escapeHtml(replyTo)})`
+    : 'reply to this email';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FriendsBook Account Notice</title>
+</head>
+<body style="margin:0;padding:0;background:#f1f5f9;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
+          <tr>
+            <td style="background:linear-gradient(135deg,#7c3aed,#4f46e5);background-color:#6d28d9;padding:22px 24px;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0;font-size:13px;letter-spacing:0.16em;text-transform:uppercase;color:#ede9fe;font-weight:700;">FriendsBook</p>
+              <p style="margin:6px 0 0;font-size:20px;line-height:1.3;color:#ffffff;font-weight:700;">Community Guidelines notice</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 24px 8px;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 12px;font-size:15px;line-height:1.55;color:#0f172a;">Hello ${name},</p>
+              <p style="margin:0;font-size:15px;line-height:1.55;color:#334155;">We reviewed your recent ${content} and found that it did not meet the FriendsBook Community Guidelines.</p>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0 0;font-family:Arial,Helvetica,sans-serif;">${row('Violation category', escapeHtml(n.categoryLabel))}${row('What we detected', escapeHtml(n.explanation))}${row('Content', n.contentRemoved ? `Removed. The ${content} is no longer visible to anyone.` : 'Not published')}${row('Account', n.accountSuspended ? 'Temporarily suspended' : 'Active')}
+              </table>
+              ${status}
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px 24px 8px;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 6px;font-size:15px;font-weight:700;color:#0f172a;">Think this is a mistake?</p>
+              <p style="margin:0;font-size:14px;line-height:1.55;color:#475569;">You can ask us to review this decision: ${reply} with a short explanation. Our team will look at it and let you know the outcome.</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px 24px 28px;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 4px;font-size:14px;line-height:1.55;color:#334155;">Thank you for helping keep FriendsBook a safe and respectful community.</p>
+              <p style="margin:0;font-size:14px;font-weight:700;color:#0f172a;">FriendsBook Moderation Team</p>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:14px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#94a3b8;">You received this email because of activity on your FriendsBook account.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
 }
 
 function otpEmailHtml(params: { heading: string; intro: string; otp: string }) {

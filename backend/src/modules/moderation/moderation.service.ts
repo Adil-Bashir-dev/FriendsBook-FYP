@@ -2,7 +2,9 @@ import {
   ForbiddenException,
   Injectable,
   Inject,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
@@ -15,9 +17,11 @@ import {
 import { Post, PostDocument, PostStatus } from '../posts/schemas/post.schema';
 import { Reel, ReelDocument, ReelStatus } from '../reels/schemas/reel.schema';
 import { Story, StoryDocument } from '../stories/schemas/story.schema';
+import { ModerationEnforcementService } from './moderation-enforcement.service';
 import type {
   AiModerationCheckInput,
   AiModerationProvider,
+  AiProviderResult,
 } from './providers/ai-moderation.provider';
 import {
   ModerationContentType,
@@ -40,11 +44,15 @@ export type ModerationDecision = {
   queueId: string | null;
   /** True when video moderation is not available (D4=C). */
   videoBlocked?: boolean;
+  /** Provider categories behind a rejection (e.g. "hate"). */
+  categories?: string[];
 };
 
 @Injectable()
 export class ModerationService {
+  private readonly logger = new Logger(ModerationService.name);
   private readonly timeoutMs: number;
+  private readonly mediaTimeoutMs: number;
   private readonly confidenceThreshold: number;
   private readonly moderationProviderName: string;
   private readonly videoModerationEnabled: boolean;
@@ -61,18 +69,26 @@ export class ModerationService {
     @InjectModel(Story.name)
     private readonly storyModel: Model<StoryDocument>,
     private readonly configService: ConfigService,
+    @Optional()
+    private readonly enforcement?: ModerationEnforcementService,
   ) {
     this.timeoutMs =
       this.configService.get<number>('moderation.timeoutMs') ??
       DEFAULT_MODERATION_TIMEOUT_MS;
+    this.mediaTimeoutMs = Math.max(
+      this.timeoutMs,
+      this.configService.get<number>('moderation.mediaTimeoutMs') ?? 60000,
+    );
     this.confidenceThreshold =
       this.configService.get<number>('moderation.confidenceThreshold') ??
       DEFAULT_MODERATION_CONFIDENCE_THRESHOLD;
     this.moderationProviderName = (
       this.configService.get<string>('moderation.provider') ?? 'mock'
     ).toLowerCase();
+    // OpenAI checks sampled video frames, so video is moderated rather than blocked.
     this.videoModerationEnabled =
       this.moderationProviderName === 'mock' ||
+      this.moderationProviderName === 'openai' ||
       this.configService.get<boolean>('moderation.videoEnabled') === true;
   }
 
@@ -125,6 +141,8 @@ export class ModerationService {
     hasVideo?: boolean;
     contentId?: string;
     flaggedBy?: ModerationFlaggedBy;
+    /** Author to hold accountable. Without it a rejection is only recorded (chat, comments). */
+    authorId?: string;
   }): Promise<ModerationDecision> {
     if (this.shouldBlockVideoPublish(input)) {
       const queue = await this.queueModel.create({
@@ -167,7 +185,10 @@ export class ModerationService {
         Boolean(input.hasVideo),
     };
 
-    const providerResult = await this.runProviderWithTimeout(checkInput);
+    const providerResult = await this.runProviderWithTimeout(
+      checkInput,
+      input.mediaUrls?.length ? this.mediaTimeoutMs : this.timeoutMs,
+    );
 
     if (providerResult.status === 'API_UNAVAILABLE') {
       const queue = await this.queueModel.create({
@@ -185,8 +206,7 @@ export class ModerationService {
         verdict: null,
         confidenceScore: null,
         reason: providerResult.reason,
-        message:
-          'Your content is under review and will be published shortly.',
+        message: 'Your content is under review and will be published shortly.',
         queueId: queue._id.toString(),
       };
     }
@@ -199,8 +219,7 @@ export class ModerationService {
     const treatAsUnsafe =
       verdict === ModerationVerdict.UNSAFE ||
       verdict === ModerationVerdict.LOW_CONFIDENCE ||
-      (typeof confidence === 'number' &&
-        confidence < this.confidenceThreshold);
+      (typeof confidence === 'number' && confidence < this.confidenceThreshold);
 
     if (treatAsUnsafe) {
       if (verdict === ModerationVerdict.SAFE) {
@@ -221,6 +240,19 @@ export class ModerationService {
             ? `${reason} (treated as rejected: confidence < ${this.confidenceThreshold})`
             : reason,
       });
+      const categories = providerResult.categories ?? [];
+      await this.enforceRejection({
+        authorId: input.authorId,
+        queueId: queue._id.toString(),
+        contentType: this.toContentType(input.contentType),
+        contentId: input.contentId,
+        verdict,
+        confidenceScore: confidence,
+        categories,
+        categoryScores: providerResult.categoryScores ?? {},
+        reason: queue.reason,
+        mediaUrls: input.mediaUrls ?? [],
+      });
       return {
         outcome: 'REJECT',
         verdict,
@@ -229,6 +261,7 @@ export class ModerationService {
         message:
           'Your content was flagged and could not be posted. Please review our community guidelines.',
         queueId: queue._id.toString(),
+        categories,
       };
     }
 
@@ -266,6 +299,107 @@ export class ModerationService {
         { $set: { contentId: new Types.ObjectId(contentId) } },
       )
       .exec();
+    await this.enforcement?.attachContent(queueId, contentId);
+  }
+
+  /**
+   * Re-checks content that was held because the provider was unavailable (one queue row).
+   * Returns HOLD_PENDING again if the provider is still unavailable; never approves on failure.
+   */
+  async resolvePending(params: {
+    queueId: string;
+    authorId: string;
+    contentId: string;
+    input: AiModerationCheckInput;
+  }): Promise<ModerationOutcome> {
+    const queueId = new Types.ObjectId(params.queueId);
+    if (this.shouldBlockVideoPublish(params.input)) {
+      await this.queueModel
+        .updateOne({ _id: queueId }, { $unset: { lockedUntil: 1 } })
+        .exec();
+      return 'HOLD_PENDING';
+    }
+    const result = await this.runProviderWithTimeout(
+      params.input,
+      params.input.mediaUrls?.length ? this.mediaTimeoutMs : this.timeoutMs,
+    );
+    if (result.status === 'API_UNAVAILABLE') {
+      await this.queueModel
+        .updateOne(
+          { _id: queueId },
+          { $set: { reason: result.reason }, $unset: { lockedUntil: 1 } },
+        )
+        .exec();
+      return 'HOLD_PENDING';
+    }
+
+    const { verdict, unsafe } = this.classify(result);
+    const reason =
+      verdict === ModerationVerdict.LOW_CONFIDENCE
+        ? `${result.reason} (treated as rejected: confidence < ${this.confidenceThreshold})`
+        : result.reason;
+    await this.queueModel
+      .updateOne(
+        { _id: queueId },
+        {
+          $set: {
+            verdict,
+            confidenceScore: result.confidenceScore,
+            status: ModerationQueueStatus.COMPLETED,
+            reason,
+          },
+          $unset: { lockedUntil: 1 },
+        },
+      )
+      .exec();
+    if (!unsafe) return 'PUBLISH';
+
+    await this.enforceRejection({
+      authorId: params.authorId,
+      queueId: params.queueId,
+      contentType: this.toContentType(params.input.contentType),
+      contentId: params.contentId,
+      verdict,
+      confidenceScore: result.confidenceScore,
+      categories: result.categories ?? [],
+      categoryScores: result.categoryScores ?? {},
+      reason,
+      mediaUrls: params.input.mediaUrls ?? [],
+    });
+    return 'REJECT';
+  }
+
+  /** Same rule as evaluateForPublish: UNSAFE, LOW_CONFIDENCE or low confidence all reject. */
+  private classify(result: Extract<AiProviderResult, { status: 'OK' }>) {
+    let verdict = result.verdict as ModerationVerdict;
+    const unsafe =
+      verdict === ModerationVerdict.UNSAFE ||
+      verdict === ModerationVerdict.LOW_CONFIDENCE ||
+      (typeof result.confidenceScore === 'number' &&
+        result.confidenceScore < this.confidenceThreshold);
+    if (unsafe && verdict === ModerationVerdict.SAFE) {
+      verdict = ModerationVerdict.LOW_CONFIDENCE;
+    }
+    return { verdict, unsafe };
+  }
+
+  private async enforceRejection(
+    params: Omit<
+      Parameters<ModerationEnforcementService['enforce']>[0],
+      'authorId'
+    > & {
+      authorId?: string;
+    },
+  ) {
+    if (!this.enforcement || !params.authorId) return;
+    try {
+      await this.enforcement.enforce({ ...params, authorId: params.authorId });
+    } catch (error) {
+      // The content stays rejected either way; only the follow-up action failed.
+      this.logger.error(
+        `Moderation enforcement failed for queue ${params.queueId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async recordSafeForContent(params: {
@@ -340,9 +474,7 @@ export class ModerationService {
     }
 
     const post = await this.postModel.findById(contentId).exec();
-    const reel = post
-      ? null
-      : await this.reelModel.findById(contentId).exec();
+    const reel = post ? null : await this.reelModel.findById(contentId).exec();
     const story =
       post || reel ? null : await this.storyModel.findById(contentId).exec();
 
@@ -368,11 +500,7 @@ export class ModerationService {
       : reel
         ? reel.status
         : story!.status;
-    const isDeleted = post
-      ? post.isDeleted
-      : reel
-        ? reel.isDeleted
-        : false;
+    const isDeleted = post ? post.isDeleted : reel ? reel.isDeleted : false;
 
     return {
       contentId,
@@ -403,21 +531,27 @@ export class ModerationService {
     return ModerationContentType.POST;
   }
 
-  private async runProviderWithTimeout(input: AiModerationCheckInput) {
+  private async runProviderWithTimeout(
+    input: AiModerationCheckInput,
+    timeoutMs = this.timeoutMs,
+  ): Promise<AiProviderResult> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         this.provider.check(input),
         new Promise<never>((_, reject) => {
-          setTimeout(() => {
+          timer = setTimeout(() => {
             reject(new Error('AI_MODERATION_TIMEOUT'));
-          }, this.timeoutMs);
+          }, timeoutMs);
         }),
       ]);
     } catch {
       return {
         status: 'API_UNAVAILABLE' as const,
-        reason: `AI moderation timed out or failed after ${this.timeoutMs}ms`,
+        reason: `AI moderation timed out or failed after ${timeoutMs}ms`,
       };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 }

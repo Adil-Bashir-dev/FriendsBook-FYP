@@ -11,6 +11,10 @@ export type AiProviderOkResult = {
   verdict: 'SAFE' | 'UNSAFE' | 'LOW_CONFIDENCE';
   confidenceScore: number;
   reason: string;
+  /** Violated categories (e.g. "hate/threatening"), when the provider reports them. */
+  categories?: string[];
+  /** Highest score per category, 0-100, when the provider reports them. */
+  categoryScores?: Record<string, number>;
 };
 
 export type AiProviderUnavailableResult = {
@@ -26,5 +30,7 @@ export type AiProviderResult = AiProviderOkResult | AiProviderUnavailableResult;
  */
 export interface AiModerationProvider {
   readonly name: string;
+  /** True when the provider analyses images and sampled video frames itself. */
+  readonly checksMedia?: boolean;
   check(input: AiModerationCheckInput): Promise<AiProviderResult>;
 }

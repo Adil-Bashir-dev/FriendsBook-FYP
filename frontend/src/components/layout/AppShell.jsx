@@ -21,6 +21,8 @@ import {
   commentReceived,
   feedItemReceived,
   feedUserUpdated,
+  loadFeed,
+  moderationUpdated,
   postDeleted,
   reactionUpdated,
   reelCommentReceived,
@@ -134,6 +136,23 @@ function AppShell({ children }) {
       onStoryLike: (payload) =>
         dispatch(storyLiked({ ...payload, currentUserId: user?.id })),
       onStoryDeleted: (payload) => dispatch(storyDeleted(payload)),
+      onModerationUpdate: (payload) => {
+        if (payload?.contentType === 'story') {
+          if (payload.status === 'rejected') dispatch(storyDeleted({ storyId: payload.contentId }));
+          else dispatch(loadStories('silent'));
+        } else if (payload?.status === 'published') {
+          dispatch(loadFeed());
+        }
+        dispatch(moderationUpdated(payload));
+      },
+      onAccountSuspended: (payload) => {
+        // Shown on the login page; the server has already ended this session.
+        sessionStorage.setItem(
+          'fb_account_notice',
+          payload?.message || 'Your account has been suspended.',
+        );
+        void onLogout();
+      },
       onFriendRemoved: (payload) => {
         const otherId =
           payload?.userId === user?.id ? payload?.otherUserId : payload?.userId;

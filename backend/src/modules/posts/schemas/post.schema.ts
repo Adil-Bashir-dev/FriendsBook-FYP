@@ -14,6 +14,8 @@ export enum PostStatus {
   PENDING_MODERATION = 'PENDING_MODERATION',
   NEEDS_REVIEW = 'NEEDS_REVIEW',
   PUBLISHED = 'PUBLISHED',
+  /** Blocked by moderation; kept for audit, never shown. */
+  REJECTED = 'REJECTED',
 }
 
 @Schema({ timestamps: { createdAt: true, updatedAt: true } })

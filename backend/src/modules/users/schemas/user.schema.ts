@@ -43,6 +43,16 @@ export class User {
   @Prop({ required: false })
   lockUntil?: Date;
 
+  /** Set while the account is suspended by moderation (reversible: clear these and set isActive). */
+  @Prop({ required: false })
+  suspendedAt?: Date;
+
+  @Prop({ required: false })
+  suspensionReason?: string;
+
+  @Prop({ required: false })
+  suspensionViolationId?: string;
+
   // SEC-2: store refresh token hashed
   @Prop({ required: false })
   refreshTokenHash?: string;

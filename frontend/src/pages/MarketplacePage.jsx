@@ -69,9 +69,11 @@ function MarketplacePage() {
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [imageIndex, setImageIndex] = useState(0);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const focusOrderId = searchParams.get('order') || '';
   const paymentFlag = searchParams.get('payment') || '';
+  // Failed/cancelled SafePay returns show once, briefly, and are dropped from the URL.
+  const [paymentToast, setPaymentToast] = useState('');
   const [syncTick, setSyncTick] = useState(0);
   const selectedRef = useRef(null);
   const liveRef = useRef(live);
@@ -90,9 +92,23 @@ function MarketplacePage() {
   }, [accessToken, dispatch]);
 
   useEffect(() => {
-    if (!accessToken || (paymentFlag !== 'paid' && paymentFlag !== 'failed')) return;
+    if (!accessToken || !['paid', 'failed', 'cancelled', 'pending'].includes(paymentFlag)) return;
     setPanel('orders');
   }, [accessToken, paymentFlag]);
+
+  useEffect(() => {
+    if (paymentFlag !== 'failed' && paymentFlag !== 'cancelled') return;
+    setPaymentToast(paymentFlag);
+    const next = new URLSearchParams(searchParams);
+    next.delete('payment');
+    setSearchParams(next, { replace: true });
+  }, [paymentFlag]);
+
+  useEffect(() => {
+    if (!paymentToast) return undefined;
+    const timer = setTimeout(() => setPaymentToast(''), 4000);
+    return () => clearTimeout(timer);
+  }, [paymentToast]);
 
   useEffect(() => {
     if (!accessToken || !focusOrderId) return;
@@ -143,6 +159,7 @@ function MarketplacePage() {
   const saveListing = async (payload) => {
     setSaving(true);
     setFormError('');
+    setNotice('');
     try {
       await marketplaceApi.saveListing({ ...payload, accessToken });
       setShowEditor(false);
@@ -159,6 +176,7 @@ function MarketplacePage() {
 
   const addToCart = async (ad) => {
     setActionError('');
+    setNotice('');
     if (Number(ad?.quantity) < 1) {
       setActionError('This listing is no longer available.');
       return;
@@ -181,8 +199,10 @@ function MarketplacePage() {
         {error ? <Alert type="error" message={error} /> : null}
         {message ? <Alert type="info" message={message} /> : null}
         {notice ? <Alert type="info" message={notice} /> : null}
-        {paymentFlag === 'paid' ? <Alert type="info" message="JazzCash payment was verified. The seller can now confirm the order." /> : null}
-        {paymentFlag === 'failed' ? <Alert type="error" message="JazzCash payment was not accepted. You can try again from My orders. The seller was not notified." /> : null}
+        {paymentFlag === 'paid' ? <Alert type="info" message="Payment successful. SafePay confirmed your payment and the seller has been notified. Your order is now marked Paid in My orders." /> : null}
+        {paymentToast === 'failed' ? <Alert type="error" message="SafePay payment was not completed. You were not charged for this attempt and the seller was not notified. You can try again from My orders." /> : null}
+        {paymentToast === 'cancelled' ? <Alert type="error" message="You left SafePay before paying. Nothing was charged. You can pay again from My orders, or cancel that order and check out again with Cash on Delivery." /> : null}
+        {paymentFlag === 'pending' ? <Alert type="info" message="SafePay is still confirming your payment. My orders will update to Paid as soon as it is verified." /> : null}
         {actionError ? <Alert type="error" message={actionError} /> : null}
 
         <section className="overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">

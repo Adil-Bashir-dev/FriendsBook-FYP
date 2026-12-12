@@ -13,6 +13,8 @@ export enum StoryMediaType {
 export enum StoryStatus {
   PENDING_MODERATION = 'PENDING_MODERATION',
   PUBLISHED = 'PUBLISHED',
+  /** Blocked by moderation; kept for audit, never shown. */
+  REJECTED = 'REJECTED',
 }
 
 @Schema({ _id: false })

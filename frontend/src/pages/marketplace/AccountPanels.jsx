@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { BadgeCheck, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { tokensRefreshed } from '../../features/auth/authSlice';
+import { withFreshToken } from '../../features/marketplace/freshToken';
 import { authApi, marketplaceApi } from '../../services/api';
 import { nameInitials } from '../../utils/nameInitials';
 
@@ -13,10 +14,20 @@ function money(value) {
 
 function paymentLabel(order) {
   if (order.paymentMethod === 'cod' || order.paymentStatus === 'pay_on_delivery') return 'Cash on delivery';
-  if (order.paymentStatus === 'paid') return 'JazzCash · paid';
-  if (order.paymentStatus === 'failed') return 'JazzCash · failed';
+  const provider = order.paymentProvider === 'jazzcash' ? 'JazzCash' : 'SafePay';
+  if (order.paymentStatus === 'paid') return `${provider} · paid`;
+  if (order.paymentStatus === 'failed') return `${provider} · not completed`;
   if (order.paymentStatus === 'cancelled') return 'Payment cancelled';
-  return 'JazzCash · pending';
+  return `${provider} · awaiting payment`;
+}
+
+async function openSafepay(orderId, accessToken) {
+  const result = await marketplaceApi.startSafepay(orderId, accessToken);
+  if (result?.url) {
+    window.location.assign(result.url);
+    return true;
+  }
+  return false;
 }
 
 function orderWhen(value) {
@@ -83,7 +94,10 @@ function OrderCard({ order, accessToken, onChange }) {
         </div>
       ) : null}
       {order.role === 'buyer' && order.status === 'pending' && order.paymentMethod === 'online' && order.paymentStatus !== 'paid' ? (
-        <p className="mb-3 text-slate-600">JazzCash payment is not verified yet. The seller is notified only after a successful payment.</p>
+        <p className="mb-3 text-slate-600">
+          Payment is not verified yet. The seller is notified only after SafePay confirms the payment.
+          {' '}Prefer cash? Cancel this order, then check out again with Cash on Delivery.
+        </p>
       ) : null}
       {order.role === 'buyer' && order.status === 'pending' && order.paymentMethod !== 'online' ? (
         <p className="mb-3 text-slate-600">Waiting for the seller to confirm this order.</p>
@@ -132,13 +146,10 @@ function OrderCard({ order, accessToken, onChange }) {
             disabled={busy}
             className="rounded-full bg-slate-900 px-3 py-1.5 font-medium text-white disabled:opacity-60"
             onClick={() => act(async () => {
-              const html = await marketplaceApi.jazzCashPage(order.id, accessToken);
-              document.open();
-              document.write(html);
-              document.close();
+              await openSafepay(order.id, accessToken);
             })}
           >
-            Pay with JazzCash
+            {busy ? 'Opening SafePay…' : 'Pay with SafePay'}
           </button>
         ) : null}
         {order.role === 'seller' && order.status === 'confirmed' ? (
@@ -181,6 +192,8 @@ function OrderCard({ order, accessToken, onChange }) {
 }
 
 function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live, syncTick, user }) {
+  const dispatch = useDispatch();
+  const refreshToken = useSelector((state) => state.auth.refreshToken);
   const [listings, setListings] = useState([]);
   const [cart, setCart] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -207,20 +220,23 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
     setLoading(true);
     setError('');
     try {
-      if (panel === 'listings') {
-        const data = await marketplaceApi.myListings(authToken);
-        setListings(data.listings || []);
-      } else if (panel === 'cart') {
-        const data = await marketplaceApi.cart(authToken);
-        setCart(data.items || []);
-      } else if (panel === 'orders' || panel === 'sales') {
-        const [bought, sold] = await Promise.all([
-          marketplaceApi.myOrders(authToken),
-          marketplaceApi.mySales(authToken),
-        ]);
-        setOrders(bought.orders || []);
-        setSales(sold.orders || []);
-      }
+      // Live updates reload this panel at any time, even after the access token has expired.
+      await withFreshToken(async (token) => {
+        if (panel === 'listings') {
+          const data = await marketplaceApi.myListings(token);
+          setListings(data.listings || []);
+        } else if (panel === 'cart') {
+          const data = await marketplaceApi.cart(token);
+          setCart(data.items || []);
+        } else if (panel === 'orders' || panel === 'sales') {
+          const [bought, sold] = await Promise.all([
+            marketplaceApi.myOrders(token),
+            marketplaceApi.mySales(token),
+          ]);
+          setOrders(bought.orders || []);
+          setSales(sold.orders || []);
+        }
+      }, { accessToken: authToken, refreshToken, dispatch });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -276,7 +292,7 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
       {error ? (
         <div className="space-y-2">
           <p className="text-sm text-rose-600">{error}</p>
-          <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-600 transition hover:bg-slate-100" onClick={load}>
+          <button type="button" className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-600 transition hover:bg-slate-100" onClick={() => load()}>
             <RotateCcw className="h-4 w-4" />
             Try again
           </button>
@@ -407,11 +423,15 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
               }, accessToken);
               const online = (result.orders || []).find((order) => order.paymentMethod === 'online' && order.paymentStatus === 'pending');
               if (online) {
-                const html = await marketplaceApi.jazzCashPage(online.id, accessToken);
-                document.open();
-                document.write(html);
-                document.close();
-                return;
+                try {
+                  if (await openSafepay(online.id, accessToken)) return;
+                } catch (payErr) {
+                  // The order exists and its item is held; the buyer can retry from My orders.
+                  setCheckoutOpen(false);
+                  await load();
+                  setError(`${payErr.message} Your order is saved in My orders, where you can retry the payment or cancel it.`);
+                  return;
+                }
               }
               setReceipt(result);
               setCheckoutOpen(false);
@@ -449,7 +469,7 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
             <legend className="text-slate-600">Payment method</legend>
             <label className="flex items-center gap-2">
               <input type="radio" name="paymentMethod" checked={form.paymentMethod === 'online'} onChange={() => setForm({ ...form, paymentMethod: 'online' })} />
-              Pay Online (JazzCash)
+              Pay Online (SafePay)
             </label>
             <label className="flex items-center gap-2">
               <input type="radio" name="paymentMethod" checked={form.paymentMethod === 'cod'} onChange={() => setForm({ ...form, paymentMethod: 'cod' })} />
@@ -458,12 +478,14 @@ function AccountPanels({ accessToken, panel, focusOrderId, onEdit, onClose, live
           </fieldset>
           <p className="text-slate-500">
             {form.paymentMethod === 'online'
-              ? 'JazzCash charges the order total. The seller is notified only after the payment is verified. A smaller payment is not accepted.'
+              ? 'You will pay securely on SafePay. The order total is calculated by FriendsBook, not your browser, and a smaller payment is not accepted. The seller is notified only after SafePay verifies your payment.'
               : 'You will pay when the product arrives. No online payment is started.'}
           </p>
           <div className="flex gap-2">
             <button type="submit" disabled={submitting} className="rounded-lg bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-60">
-              {submitting ? 'Placing order…' : form.paymentMethod === 'online' ? 'Continue to JazzCash' : 'Place order'}
+              {submitting
+                ? form.paymentMethod === 'online' ? 'Opening SafePay…' : 'Placing order…'
+                : form.paymentMethod === 'online' ? 'Continue to SafePay' : 'Place order'}
             </button>
             <button
               type="button"
