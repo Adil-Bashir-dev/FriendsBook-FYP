@@ -79,7 +79,7 @@ export default () => ({
     /** Frames sampled evenly across each video. */
     videoFrames: parseInt(process.env.AI_MODERATION_VIDEO_FRAMES ?? '6', 10),
     /** Severe categories at or above this score (0-100) suspend the account. */
-    suspendThreshold: parseInt(process.env.AI_MODERATION_SUSPEND_THRESHOLD ?? '85', 10),
+    suspendThreshold: parseInt(process.env.AI_MODERATION_SUSPEND_THRESHOLD ?? '70', 10),
     /** How often content held because the provider failed is checked again. */
     retryIntervalMs: parseInt(process.env.AI_MODERATION_RETRY_INTERVAL_MS ?? '120000', 10),
   },

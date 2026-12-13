@@ -78,6 +78,7 @@ import {
   reconcileCallAfterConnect,
 } from '../../features/calls/callSession';
 import StoryViewer from '../stories/StoryViewer';
+import SuspensionDialog from './SuspensionDialog';
 import ThemeToggle from '../theme/ThemeToggle';
 import { nameInitials } from '../../utils/nameInitials';
 
@@ -96,6 +97,8 @@ function AppShell({ children }) {
     }`;
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  // Set when moderation suspends this account; cleared only by signing out.
+  const [suspensionNotice, setSuspensionNotice] = useState(null);
 
   useEffect(() => {
     if (!accessToken) return undefined;
@@ -146,12 +149,9 @@ function AppShell({ children }) {
         dispatch(moderationUpdated(payload));
       },
       onAccountSuspended: (payload) => {
-        // Shown on the login page; the server has already ended this session.
-        sessionStorage.setItem(
-          'fb_account_notice',
-          payload?.message || 'Your account has been suspended.',
-        );
-        void onLogout();
+        // The server closes this socket; stop here and let the user read the popup first.
+        disconnectAppSocket();
+        setSuspensionNotice((current) => current || payload || {});
       },
       onFriendRemoved: (payload) => {
         const otherId =
@@ -384,6 +384,18 @@ function AppShell({ children }) {
       </div>
       <CallOverlay />
       <StoryViewer />
+      {suspensionNotice ? (
+        <SuspensionDialog
+          notice={suspensionNotice}
+          busy={loggingOut}
+          onConfirm={async () => {
+            if (loggingOut) return;
+            setLoggingOut(true);
+            await onLogout();
+          }}
+        />
+      ) : null}
+
       {confirmLogout ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"

@@ -30,6 +30,8 @@ export const SEVERE_CATEGORIES = new Set([
   'hate/threatening',
   'illicit/violent',
   'self-harm/instructions',
+  // Threats of violence ("I will kill you") score highest here, not as harassment/threatening.
+  'violence',
 ]);
 
 const CATEGORY_TEXT: Record<string, { label: string; explanation: string }> = {
@@ -264,7 +266,8 @@ export class ModerationEnforcementService {
     userId: string,
     violation: ModerationViolationDocument,
   ) {
-    const category = this.describe(violation.categories).label;
+    const text = this.describe(violation.categories);
+    const category = text.label;
     await this.userModel
       .updateOne(
         { _id: new Types.ObjectId(userId), suspendedAt: { $exists: false } },
@@ -280,9 +283,15 @@ export class ModerationEnforcementService {
         },
       )
       .exec();
+    // Shown in the app's suspension popup; only labels, never scores or provider data.
     this.notificationsGateway.disconnectUser(userId, 'account:suspended', {
       message:
         'Your account has been temporarily suspended for violating the FriendsBook Community Guidelines. Check your email for details.',
+      categoryLabel: category,
+      explanation: text.explanation,
+      contentLabel: CONTENT_LABEL[violation.contentType] ?? 'content',
+      contentRemoved: violation.contentRemoved,
+      accountSuspended: true,
     });
   }
 

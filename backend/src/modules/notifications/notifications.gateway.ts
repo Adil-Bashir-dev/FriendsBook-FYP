@@ -72,8 +72,23 @@ export class NotificationsGateway
       if (this.userModel) {
         const account = await this.userModel
           .findById(userId)
-          .select('isActive')
+          .select('isActive suspendedAt suspensionReason')
           .lean();
+        if (account?.suspendedAt) {
+          // A session that was open (or refreshed) during a suspension is told why, then closed.
+          const reason = account.suspensionReason || '';
+          const prefix = 'Community Guidelines violation: ';
+          client.emit('account:suspended', {
+            message:
+              'Your account has been temporarily suspended for violating the FriendsBook Community Guidelines. Check your email for details.',
+            categoryLabel: reason.startsWith(prefix)
+              ? reason.slice(prefix.length)
+              : '',
+            accountSuspended: true,
+          });
+          setTimeout(() => client.disconnect(true), 500);
+          return;
+        }
         if (!account || account.isActive === false) {
           client.disconnect(true);
           return;

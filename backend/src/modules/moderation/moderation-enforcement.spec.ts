@@ -150,6 +150,17 @@ describe('ModerationEnforcementService', () => {
     ).toBe(true);
   });
 
+  it('suspends for a high-confidence violent threat', async () => {
+    const violation: any = await service.enforce(
+      base({
+        categories: ['violence', 'harassment'],
+        categoryScores: { violence: 95, harassment: 64 },
+      }),
+    );
+    expect(violation.action).toBe(ModerationAction.CONTENT_REMOVED_ACCOUNT_SUSPENDED);
+    expect(gateway.disconnectUser).toHaveBeenCalledTimes(1);
+  });
+
   it('does not suspend a severe category below the suspension threshold', async () => {
     const violation: any = await service.enforce(
       base({
