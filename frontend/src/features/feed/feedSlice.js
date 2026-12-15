@@ -174,6 +174,17 @@ export const likePost = createAsyncThunk(
   },
 );
 
+export const unlikePost = createAsyncThunk(
+  'feed/unlikePost',
+  async (postId, { getState, rejectWithValue }) => {
+    try {
+      return await feedApi.unlikePost(postId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
 export const dislikePost = createAsyncThunk(
   'feed/dislikePost',
   async (postId, { getState, rejectWithValue }) => {
@@ -368,6 +379,17 @@ export const likeReel = createAsyncThunk(
   },
 );
 
+export const unlikeReel = createAsyncThunk(
+  'feed/unlikeReel',
+  async (reelId, { getState, rejectWithValue }) => {
+    try {
+      return await feedApi.unlikeReel(reelId, getToken(getState));
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
 const feedSlice = createSlice({
   name: 'feed',
   initialState,
@@ -419,6 +441,25 @@ const feedSlice = createSlice({
           }),
         );
       });
+      const withComment = (content) =>
+        content?.latestComment
+          ? {
+              ...content,
+              latestComment: {
+                ...content.latestComment,
+                author: withUpdatedUser(content.latestComment.author, user),
+              },
+            }
+          : content;
+      state.items = state.items.map((item) => {
+        if (item.itemType === 'share' && item.share) {
+          return { ...item, share: { ...item.share, post: withComment(item.share.post) } };
+        }
+        if (item.post) return { ...item, post: withComment(item.post) };
+        return item.reel ? { ...item, reel: withComment(item.reel) } : item;
+      });
+      state.profilePosts = state.profilePosts.map(withComment);
+      state.openedPost = withComment(state.openedPost);
       state.likersByPost = state.likersByPost || {};
       Object.keys(state.likersByPost).forEach((postId) => {
         state.likersByPost[postId] = (state.likersByPost[postId] || []).map((person) =>
@@ -512,6 +553,7 @@ const feedSlice = createSlice({
       patchStoredPost(state, postId, (post) => ({
         ...post,
         commentCount: commentCount ?? post.commentCount,
+        latestComment: comment,
       }));
     },
     postDeleted(state, action) {
@@ -580,7 +622,14 @@ const feedSlice = createSlice({
       }
       state.items = state.items.map((item) =>
         item.itemType === 'reel' && item.reel?.id === reelId
-          ? { ...item, reel: { ...item.reel, commentCount: commentCount ?? item.reel.commentCount } }
+          ? {
+              ...item,
+              reel: {
+                ...item.reel,
+                commentCount: commentCount ?? item.reel.commentCount,
+                latestComment: comment,
+              },
+            }
           : item,
       );
       state.reelOverlays = state.reelOverlays || {};
@@ -588,6 +637,7 @@ const feedSlice = createSlice({
         ...(state.reelOverlays[reelId] || {}),
         id: reelId,
         commentCount: commentCount ?? state.reelOverlays[reelId]?.commentCount,
+        latestComment: comment,
       };
     },
   },
@@ -677,6 +727,10 @@ const feedSlice = createSlice({
       })
       .addCase(likePost.rejected, (state, action) => {
         state.error = action.payload || 'Failed to like post';
+      })
+      .addCase(unlikePost.fulfilled, (state, action) => {
+        const post = action.payload.post;
+        if (post) patchStoredPost(state, post.id, () => post);
       })
       .addCase(dislikePost.fulfilled, (state, action) => {
         const post = action.payload.post;
@@ -768,6 +822,16 @@ const feedSlice = createSlice({
           action.payload?.message || action.payload || 'Failed to add comment';
       })
       .addCase(likeReel.fulfilled, (state, action) => {
+        const reel = action.payload.reel;
+        if (!reel) return;
+        state.items = state.items.map((item) =>
+          item.itemType === 'reel' && item.reel?.id === reel.id
+            ? { ...item, reel }
+            : item,
+        );
+        mergeReelOverlay(state, reel);
+      })
+      .addCase(unlikeReel.fulfilled, (state, action) => {
         const reel = action.payload.reel;
         if (!reel) return;
         state.items = state.items.map((item) =>

@@ -62,6 +62,28 @@ export const authApi = {
     request('/users/me/visibility', { method: 'PATCH', body: { visibility }, accessToken }),
   changePassword: (body, accessToken) =>
     request('/users/me/password', { method: 'PATCH', body, accessToken }),
+  removeAvatar: (accessToken) =>
+    request('/users/me/avatar', { method: 'DELETE', accessToken }),
+  removeCover: (accessToken) =>
+    request('/users/me/cover', { method: 'DELETE', accessToken }),
+  uploadCover: async (file, accessToken) => {
+    const form = new FormData();
+    form.append('cover', file);
+    const response = await fetch(`${API_BASE_URL}/users/me/cover`, {
+      method: 'POST',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const raw = data?.message;
+      throw Object.assign(
+        new Error(Array.isArray(raw) ? raw.join(', ') : raw || 'Could not update cover photo'),
+        { status: response.status },
+      );
+    }
+    return data;
+  },
   uploadAvatar: async (file, accessToken) => {
     const form = new FormData();
     form.append('avatar', file);
@@ -149,6 +171,8 @@ export const feedApi = {
     request(`/moderation/status/${contentId}`, { accessToken }),
   likePost: (postId, accessToken) =>
     request(`/posts/${postId}/like`, { method: 'POST', accessToken }),
+  unlikePost: (postId, accessToken) =>
+    request(`/posts/${postId}/like`, { method: 'DELETE', accessToken }),
   dislikePost: (postId, accessToken) =>
     request(`/posts/${postId}/dislike`, { method: 'POST', accessToken }),
   deletePost: (postId, accessToken) =>
@@ -167,6 +191,8 @@ export const feedApi = {
     }),
   likeReel: (reelId, accessToken) =>
     request(`/reels/${reelId}/like`, { method: 'POST', accessToken }),
+  unlikeReel: (reelId, accessToken) =>
+    request(`/reels/${reelId}/like`, { method: 'DELETE', accessToken }),
   deleteReel: (reelId, accessToken) =>
     request(`/reels/${reelId}`, { method: 'DELETE', accessToken }),
   listReelLikers: (reelId, accessToken) =>

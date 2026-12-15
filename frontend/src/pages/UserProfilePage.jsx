@@ -1,26 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Camera,
+  Check,
+  CircleMinus,
+  CirclePlus,
   Image as ImageIcon,
   KeyRound,
   LayoutGrid,
   Lock,
+  MessageCircle,
+  ShieldCheck,
+  Trash2,
   Type,
   UserCheck,
+  UserMinus,
   UserPlus,
   Users,
+  UserX,
   Video,
+  X,
 } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import ConfirmDialog from '../components/ConfirmDialog';
 import AppShell from '../components/layout/AppShell';
+import Toasts from '../components/ui/Toasts';
 import PostCard from '../components/posts/PostCard';
 import ReelCard from '../components/posts/ReelCard';
+import PhotoGrid from '../components/profile/PhotoGrid';
 import VisibilityControl from '../components/profile/VisibilityControl';
+import EmptyState from '../components/ui/EmptyState';
+import { PostSkeleton } from '../components/ui/Skeleton';
 import { authUserUpdated } from '../features/auth/authSlice';
 import { chatUserUpdated } from '../features/chat/chatSlice';
 import { syncCallPeer } from '../features/calls/callSession';
+import { withFreshToken } from '../features/marketplace/freshToken';
 import {
   addComment,
   deletePost,
@@ -57,7 +73,7 @@ function UserProfilePage() {
   const { hash } = useLocation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { accessToken, user: ownUser } = useSelector((state) => state.auth);
+  const { accessToken, refreshToken, user: ownUser } = useSelector((state) => state.auth);
   const signedIn = Boolean(accessToken);
   const {
     selectedProfile,
@@ -79,6 +95,10 @@ function UserProfilePage() {
   const [commentPendingId, setCommentPendingId] = useState(null);
   const [listTab, setListTab] = useState(null);
   const [avatarError, setAvatarError] = useState('');
+  const [avatarRemoving, setAvatarRemoving] = useState(false);
+  const [coverBusy, setCoverBusy] = useState(false);
+  /** The image post opened from the photo grid. */
+  const [openPhotoId, setOpenPhotoId] = useState(null);
   const [passwordForm, setPasswordForm] = useState({
     currentPassword: '',
     newPassword: '',
@@ -93,6 +113,7 @@ function UserProfilePage() {
   const [reelsStatus, setReelsStatus] = useState('idle');
   const [confirm, setConfirm] = useState(null);
   const avatarInputRef = useRef(null);
+  const coverInputRef = useRef(null);
 
   // False until the server has said that this viewer may see the profile.
   const canView =
@@ -108,6 +129,7 @@ function UserProfilePage() {
     setListTab(null);
     setPasswordOpen(false);
     setPostFilter('all');
+    setOpenPhotoId(null);
     setAuthorReels([]);
     setReelsStatus('idle');
   }, [signedIn, dispatch, id, navigate]);
@@ -188,6 +210,12 @@ function UserProfilePage() {
     return true;
   });
 
+  // If the opened post is deleted, this falls back to the grid.
+  const openPhoto =
+    postFilter === 'image' ? visiblePosts.find((post) => post.id === openPhotoId) : null;
+  const showPhotoGrid = postFilter === 'image' && !openPhoto && visiblePosts.length > 0;
+  const listedPosts = showPhotoGrid ? [] : openPhoto ? [openPhoto] : visiblePosts;
+
   const applyUser = (nextUser) => {
     const payload = { user: nextUser };
     dispatch(authUserUpdated(payload));
@@ -220,6 +248,59 @@ function UserProfilePage() {
     }
   };
 
+  const changeCover = async (call) => {
+    setCoverBusy(true);
+    setAvatarError('');
+    try {
+      const data = await withFreshToken(call, { accessToken, refreshToken, dispatch });
+      applyUser(data.user);
+    } catch (coverError) {
+      setAvatarError(
+        coverError?.status
+          ? coverError.message
+          : 'Could not update your cover photo. Please try again.',
+      );
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const onCoverSelected = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/gif'].includes(file.type)) {
+      setAvatarError('Use a JPG, PNG, or GIF image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarError('Image must be 5 MB or smaller.');
+      return;
+    }
+    changeCover((token) => authApi.uploadCover(file, token));
+  };
+
+  const removeAvatar = async () => {
+    setAvatarRemoving(true);
+    setAvatarError('');
+    try {
+      const data = await withFreshToken((token) => authApi.removeAvatar(token), {
+        accessToken,
+        refreshToken,
+        dispatch,
+      });
+      applyUser(data.user);
+    } catch (removeError) {
+      setAvatarError(
+        removeError?.status
+          ? removeError.message
+          : 'Could not remove your profile picture. Please try again.',
+      );
+    } finally {
+      setAvatarRemoving(false);
+    }
+  };
+
   const onChangePassword = async (event) => {
     event.preventDefault();
     setPasswordError('');
@@ -242,21 +323,75 @@ function UserProfilePage() {
 
   return (
     <AppShell title={user.fullName}>
-      <Alert type="error" message={error} />
-      <Alert type="success" message={info} />
+      <Toasts>
+        <Alert type="error" message={error} />
+        <Alert type="success" message={info} />
+      </Toasts>
 
       <section className="relative rounded-2xl bg-white/90 p-6 ring-1 ring-slate-200">
+        <div className="fb-cover relative -mx-6 -mt-6 min-h-44 rounded-t-2xl p-5 pb-24 sm:pb-5">
+        <ProfileImage
+          src={user.coverPhoto}
+          className="absolute inset-0 h-full w-full rounded-t-2xl object-cover"
+        />
         {relationship.isSelf ? (
+          <>
+          <Link
+            to="/privacy"
+            className="relative mb-4 flex w-fit items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:absolute sm:left-5 sm:top-5 sm:z-10 sm:mb-0"
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0 text-indigo-600" aria-hidden="true" />
+            See Privacy Policy
+          </Link>
           <VisibilityControl
             value={ownUser?.profileVisibility === 'public' ? 'public' : 'private'}
             onChanged={applyUser}
           />
+          <div className="absolute bottom-3 right-3 z-10 flex gap-2">
+            {user.coverPhoto ? (
+              <button
+                type="button"
+                aria-label="Remove cover photo"
+                disabled={coverBusy}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white text-rose-700 hover:bg-slate-100 disabled:opacity-60"
+                onClick={() =>
+                  setConfirm({
+                    message: 'Remove your cover photo?',
+                    action: () => changeCover((token) => authApi.removeCover(token)),
+                  })
+                }
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label={user.coverPhoto ? 'Change cover photo' : 'Add cover photo'}
+              disabled={coverBusy}
+              className="inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-lg bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60 sm:px-2.5"
+              onClick={() => coverInputRef.current?.click()}
+            >
+              <Camera className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {coverBusy ? 'Saving…' : user.coverPhoto ? 'Change cover' : 'Add cover'}
+              </span>
+            </button>
+            <input
+              ref={coverInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/gif"
+              className="hidden"
+              onChange={onCoverSelected}
+            />
+          </div>
+          </>
         ) : null}
-        <div className="flex flex-col items-center">
+        </div>
+        <div className="relative -mt-20 flex flex-col items-center">
           {relationship.isSelf ? (
             <button
               type="button"
-              className="rounded-full"
+              className="fb-avatar-ring"
               aria-label="Change profile picture"
               onClick={() => avatarInputRef.current?.click()}
             >
@@ -270,14 +405,16 @@ function UserProfilePage() {
               </ProfileImage>
             </button>
           ) : (
-            <ProfileImage
-              src={user.profilePicture}
-              className="h-40 w-40 rounded-full object-cover"
-            >
-              <span className="inline-flex h-40 w-40 items-center justify-center rounded-full bg-slate-200 text-4xl font-semibold text-slate-700">
-                {nameInitials(user.fullName)}
-              </span>
-            </ProfileImage>
+            <span className="fb-avatar-ring">
+              <ProfileImage
+                src={user.profilePicture}
+                className="h-40 w-40 rounded-full object-cover"
+              >
+                <span className="inline-flex h-40 w-40 items-center justify-center rounded-full bg-slate-200 text-4xl font-semibold text-slate-700">
+                  {nameInitials(user.fullName)}
+                </span>
+              </ProfileImage>
+            </span>
           )}
           <input
             ref={avatarInputRef}
@@ -286,6 +423,22 @@ function UserProfilePage() {
             className="hidden"
             onChange={onAvatarSelected}
           />
+          {relationship.isSelf && user.profilePicture ? (
+            <button
+              type="button"
+              disabled={avatarRemoving}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-slate-100 disabled:opacity-60"
+              onClick={() =>
+                setConfirm({
+                  message: 'Remove your profile picture?',
+                  action: removeAvatar,
+                })
+              }
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {avatarRemoving ? 'Removing…' : 'Remove picture'}
+            </button>
+          ) : null}
           <h2 className="mt-3 text-center text-2xl font-bold text-slate-900">{user.fullName}</h2>
           <p className="mt-1 text-center text-base font-bold text-indigo-600">{user.email}</p>
         </div>
@@ -322,12 +475,12 @@ function UserProfilePage() {
         )}
 
         {!relationship.isSelf ? (
-          <div className="mt-5 flex flex-wrap gap-2">
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
             {relationship.isFriend ? (
               <>
                 <button
                   type="button"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
                   onClick={() =>
                     setConfirm({
                       message: `Unfriend ${user.fullName}?`,
@@ -338,13 +491,14 @@ function UserProfilePage() {
                     })
                   }
                 >
+                  <UserMinus className="h-4 w-4 shrink-0" aria-hidden="true" />
                   Unfriend
                 </button>
               </>
             ) : relationship.pendingOutgoing ? (
               <button
                 type="button"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
                 onClick={async () => {
                   await dispatch(
                     cancelFriendRequest(relationship.pendingOutgoing.id),
@@ -352,13 +506,14 @@ function UserProfilePage() {
                   refresh();
                 }}
               >
+                <UserX className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Cancel Request
               </button>
             ) : relationship.pendingIncoming ? (
               <>
                 <button
                   type="button"
-                  className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
                   onClick={async () => {
                     await dispatch(
                       acceptFriendRequest(relationship.pendingIncoming.id),
@@ -366,11 +521,12 @@ function UserProfilePage() {
                     refresh();
                   }}
                 >
+                  <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
                   Accept Request
                 </button>
                 <button
                   type="button"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
                   onClick={async () => {
                     await dispatch(
                       rejectFriendRequest(relationship.pendingIncoming.id),
@@ -378,18 +534,20 @@ function UserProfilePage() {
                     refresh();
                   }}
                 >
+                  <X className="h-4 w-4 shrink-0" aria-hidden="true" />
                   Decline
                 </button>
               </>
             ) : (
               <button
                 type="button"
-                className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
+                className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
                 onClick={async () => {
                   await dispatch(sendFriendRequest(user.id));
                   refresh();
                 }}
               >
+                <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Add Friend
               </button>
             )}
@@ -397,31 +555,34 @@ function UserProfilePage() {
             {relationship.isFollowing ? (
               <button
                 type="button"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
                 onClick={async () => {
                   await dispatch(unfollowUser(user.id));
                   refresh();
                 }}
               >
+                <CircleMinus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Unfollow
               </button>
             ) : restricted ? null : (
               <button
                 type="button"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
                 onClick={async () => {
                   await dispatch(followUser(user.id));
                   refresh();
                 }}
               >
+                <CirclePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Follow
               </button>
             )}
             <button
               type="button"
-              className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white"
               onClick={() => navigate(`/messages?friend=${user.id}`)}
             >
+              <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
               Message
             </button>
           </div>
@@ -430,7 +591,7 @@ function UserProfilePage() {
             <button
               type="button"
               aria-expanded={passwordOpen}
-              className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium shadow-sm ${
+              className={`mx-auto flex w-fit items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium shadow-sm ${
                 passwordOpen
                   ? 'border-transparent bg-slate-900 text-white'
                   : 'border-slate-200 bg-slate-50 text-slate-700'
@@ -441,7 +602,7 @@ function UserProfilePage() {
               Update password
             </button>
             {passwordOpen ? (
-            <form className="max-w-sm space-y-2" onSubmit={onChangePassword}>
+            <form className="mx-auto max-w-sm space-y-2" onSubmit={onChangePassword}>
               <Alert type="error" message={passwordError} />
               <Alert type="success" message={passwordInfo} />
               <input
@@ -605,7 +766,7 @@ function UserProfilePage() {
       ) : null}
 
       {restricted ? null : (
-      <section id="posts" className="space-y-4">
+      <section id="posts" className="scroll-mt-24 space-y-4 sm:scroll-mt-36">
         <h3 className="text-lg font-semibold text-slate-900">Posts</h3>
         <div className="grid grid-cols-4 gap-2">
           {[
@@ -625,7 +786,10 @@ function UserProfilePage() {
                     ? 'border-transparent bg-slate-900 text-white'
                     : 'border-slate-300 text-slate-700'
                 }`}
-                onClick={() => setPostFilter(value)}
+                onClick={() => {
+                  setPostFilter(value);
+                  setOpenPhotoId(null);
+                }}
               >
                 <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : tone}`} />
                 {label}
@@ -635,7 +799,11 @@ function UserProfilePage() {
         </div>
         {profileStatus === 'loading' ||
         (postFilter === 'reels' && reelsStatus === 'loading') ? (
-          <p className="text-sm text-slate-500">Loading posts…</p>
+          visiblePosts.length === 0 ? (
+            <PostSkeleton />
+          ) : (
+            <p className="text-sm text-slate-500">Loading posts…</p>
+          )
         ) : null}
         {(postFilter === 'reels'
           ? reelsStatus === 'ready' &&
@@ -643,11 +811,32 @@ function UserProfilePage() {
             authorReels.length === 0 &&
             visiblePosts.length === 0
           : profileStatus === 'succeeded' && visiblePosts.length === 0) ? (
-          <p className="rounded-2xl bg-white/90 p-6 text-sm text-slate-500 ring-1 ring-slate-200">
-            No posts yet.
-          </p>
+          <div className="rounded-2xl bg-white/90 p-4 ring-1 ring-slate-200">
+            <EmptyState
+              icon={LayoutGrid}
+              title="No posts yet"
+              text={
+                relationship.isSelf
+                  ? 'What you share will show up here.'
+                  : `${user.fullName} has not shared anything here yet.`
+              }
+            />
+          </div>
         ) : null}
-        {visiblePosts.map((post) => (
+        {showPhotoGrid ? (
+          <PhotoGrid posts={visiblePosts} accessToken={accessToken} onOpen={setOpenPhotoId} />
+        ) : null}
+        {openPhoto ? (
+          <button
+            type="button"
+            className="inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            onClick={() => setOpenPhotoId(null)}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            All photos
+          </button>
+        ) : null}
+        {listedPosts.map((post) => (
           <PostCard
             key={post.id}
             post={post}

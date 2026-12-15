@@ -9,11 +9,16 @@ import {
   loadReelLikers,
   loadReelSharers,
   shareReel,
+  unlikeReel,
 } from '../../features/feed/feedSlice';
 import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 import Alert from '../auth/Alert';
+import EmptyState from '../ui/EmptyState';
+import { RowSkeleton } from '../ui/Skeleton';
+import CommentPreview from './CommentPreview';
+import LikeButton from './LikeButton';
 
 function PersonFace({ user, name }) {
   return (
@@ -90,22 +95,63 @@ function ReelActions({ reel }) {
     }
   }
 
+  async function sendLike() {
+    setLikePending(true);
+    const result = await dispatch(likeReel(live.id));
+    setLikePending(false);
+    showActionResult(result, 'Reel liked.', 'Failed to like reel');
+  }
+
+  async function removeLike() {
+    setLikePending(true);
+    const result = await dispatch(unlikeReel(live.id));
+    setLikePending(false);
+    showActionResult(result, 'Like removed.', 'Failed to remove your like');
+  }
+
   return (
     <>
-      <div className="relative z-10 mt-3 flex items-center gap-4 text-sm text-slate-700">
-        <button type="button" className="inline-flex items-center gap-1.5" onClick={() => setPanel('likes')}>
-          <Heart className={`h-4 w-4 ${liked ? 'fill-rose-500 text-rose-500' : ''}`} />
-          {live.likeCount ?? 0}
-        </button>
-        <button type="button" className="inline-flex items-center gap-1.5" onClick={() => setPanel('comments')}>
-          <MessageCircle className="h-4 w-4" />
+      <div className="relative z-10 mt-4 flex items-center gap-6 text-sm text-slate-700">
+        <LikeButton
+          liked={liked}
+          count={live.likeCount ?? 0}
+          pending={likePending}
+          canLike={!isOwner}
+          onShowLikes={() => setPanel('likes')}
+          onLike={sendLike}
+          onUnlike={removeLike}
+        />
+        <button
+          type="button"
+          aria-label={`${live.commentCount ?? 0} comments`}
+          className="inline-flex items-center gap-2 hover:text-slate-900"
+          onClick={() => setPanel('comments')}
+        >
+          <MessageCircle className="h-5 w-5" aria-hidden="true" />
           {live.commentCount ?? 0}
         </button>
-        <button type="button" className="inline-flex items-center gap-1.5" onClick={() => setPanel('shares')}>
-          <Share2 className="h-4 w-4" />
+        <button
+          type="button"
+          aria-label={`${live.shareCount ?? 0} shares`}
+          className="inline-flex items-center gap-2 hover:text-slate-900"
+          onClick={() => setPanel('shares')}
+        >
+          <Share2 className="h-5 w-5" aria-hidden="true" />
           {live.shareCount ?? 0}
         </button>
       </div>
+
+      <CommentPreview
+        comment={live.latestComment}
+        count={live.commentCount}
+        onOpen={() => setPanel('comments')}
+      />
+
+      {!panel && notice?.type === 'error' ? (
+        <div className="mt-3">
+          <Alert type="error" message={notice.message} />
+        </div>
+      ) : null}
 
       {panel ? (
         <div
@@ -138,9 +184,13 @@ function ReelActions({ reel }) {
               <Alert type={notice?.type === 'error' ? 'error' : 'success'} message={notice?.message} />
               {panel === 'likes' ? (
                 likers == null ? (
-                  <p className="text-sm text-slate-500">Loading likes…</p>
+                  <RowSkeleton label="Loading likes…" />
                 ) : likers.length === 0 ? (
-                  <p className="text-sm text-slate-500">No likes yet.</p>
+                  <EmptyState
+                    icon={Heart}
+                    title="No likes yet"
+                    text={isOwner ? 'Likes from other people will show up here.' : 'Be the first to like this.'}
+                  />
                 ) : (
                   likers.map((person) => (
                     <Link
@@ -157,9 +207,13 @@ function ReelActions({ reel }) {
               ) : null}
               {panel === 'shares' ? (
                 sharers == null ? (
-                  <p className="text-sm text-slate-500">Loading shares…</p>
+                  <RowSkeleton label="Loading shares…" />
                 ) : sharers.length === 0 ? (
-                  <p className="text-sm text-slate-500">No shares yet.</p>
+                  <EmptyState
+                    icon={Share2}
+                    title="No shares yet"
+                    text={isOwner ? 'People who share this will show up here.' : 'Share it with your friends.'}
+                  />
                 ) : (
                   sharers.map((item) => (
                     <div key={item.id} className="flex items-center justify-between gap-3">
@@ -180,9 +234,13 @@ function ReelActions({ reel }) {
               ) : null}
               {panel === 'comments' ? (
                 comments == null ? (
-                  <p className="text-sm text-slate-500">Loading comments…</p>
+                  <RowSkeleton label="Loading comments…" />
                 ) : comments.length === 0 ? (
-                  <p className="text-sm text-slate-500">No comments yet.</p>
+                  <EmptyState
+                    icon={MessageCircle}
+                    title="No comments yet"
+                    text={isOwner ? 'Comments from other people will show up here.' : 'Be the first to say something.'}
+                  />
                 ) : (
                   comments.map((comment) => (
                     <div key={comment.id} className="text-sm">
@@ -204,12 +262,7 @@ function ReelActions({ reel }) {
                 type="button"
                 disabled={likePending}
                 className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
-                onClick={async () => {
-                  setLikePending(true);
-                  const result = await dispatch(likeReel(live.id));
-                  setLikePending(false);
-                  showActionResult(result, 'Reel liked.', 'Failed to like reel');
-                }}
+                onClick={sendLike}
               >
                 <Heart className="h-4 w-4" />
                 Like

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Bell, House, LogOut, MessageCircle, Store, Users } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { authUserUpdated, logoutUser } from '../../features/auth/authSlice';
@@ -82,7 +83,16 @@ import StoryViewer from '../stories/StoryViewer';
 import SuspensionDialog from './SuspensionDialog';
 import ThemeToggle from '../theme/ThemeToggle';
 import ProfileImage from '../ProfileImage';
+import { floatHearts } from '../../utils/floatingHearts';
 import { nameInitials } from '../../utils/nameInitials';
+
+const SECTIONS = [
+  { to: '/app', label: 'Feed', Icon: House },
+  { to: '/friends', label: 'Friends', Icon: Users },
+  { to: '/messages', label: 'Messages', Icon: MessageCircle },
+  { to: '/marketplace', label: 'Marketplace', Icon: Store },
+  { to: '/notifications', label: 'Notifications', Icon: Bell },
+];
 
 function AppShell({ children }) {
   const dispatch = useDispatch();
@@ -91,11 +101,12 @@ function AppShell({ children }) {
   const viewedUserId = useSelector((state) => state.friends.selectedProfile?.user?.id);
   const totalUnread = useSelector((state) => state.chat.totalUnread);
   const notificationUnread = useSelector((state) => state.notifications.unreadCount);
-  const sectionTabClass = (isActive, extra = '') =>
-    `${extra}shrink-0 rounded-lg border px-3 py-2 text-sm font-medium ${
+  // A bottom bar on phones, a row of tabs under the logo from the sm breakpoint up.
+  const sectionTabClass = (isActive) =>
+    `relative flex min-w-0 flex-1 flex-col items-center gap-0.5 whitespace-nowrap rounded-xl border px-0.5 py-1.5 text-[10px] font-medium sm:flex-none sm:flex-row sm:gap-1.5 sm:px-3 sm:py-2 sm:text-sm ${
       isActive
         ? 'fb-nav-active border-black text-white'
-        : 'border-slate-300 text-slate-700'
+        : 'border-transparent text-slate-700 hover:bg-slate-100 sm:border-[var(--fb-border)]'
     }`;
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -127,12 +138,16 @@ function AppShell({ children }) {
         dispatch(loadRequests());
       },
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
-      onReactionUpdate: (payload) =>
-        dispatch(reactionUpdated({ ...payload, currentUserId: user?.id })),
+      onReactionUpdate: (payload) => {
+        dispatch(reactionUpdated({ ...payload, currentUserId: user?.id }));
+        if (payload?.likedBy && payload.authorId === user?.id) floatHearts();
+      },
       onFeedPostDeleted: (payload) => dispatch(postDeleted(payload)),
       onFeedComment: (payload) => dispatch(commentReceived(payload)),
-      onReelEngagement: (payload) =>
-        dispatch(reelEngagementUpdated({ ...payload, currentUserId: user?.id })),
+      onReelEngagement: (payload) => {
+        dispatch(reelEngagementUpdated({ ...payload, currentUserId: user?.id }));
+        if (payload?.likedBy && payload.authorId === user?.id) floatHearts();
+      },
       onReelComment: (payload) => dispatch(reelCommentReceived(payload)),
       onReelDeleted: (payload) => dispatch(reelDeleted(payload)),
       onStoryNew: (payload) =>
@@ -291,99 +306,81 @@ function AppShell({ children }) {
   if (!accessToken) return null;
 
   return (
-    <main className="min-h-screen px-4 py-8">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <header className="space-y-4">
-          <div className="flex justify-center">
+    <main className="min-h-screen pb-24 sm:pb-8">
+      {/* No transform, filter or backdrop-filter here: it would trap the fixed phone menu inside. */}
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-3xl px-4">
+          <div className="flex h-16 items-center gap-3">
             <Link to="/app" className="inline-flex shrink-0 items-center" aria-label="FriendsBook">
               <img
                 src="/friendsbook-logo-light.png"
                 alt="FriendsBook"
-                className="fb-logo fb-logo-light h-24 w-auto sm:h-28"
+                className="fb-logo fb-logo-light h-12 w-auto"
               />
               <img
                 src="/friendsbook-logo-dark.png?v=2"
                 alt=""
-                className="fb-logo fb-logo-dark h-24 w-auto sm:h-28"
+                className="fb-logo fb-logo-dark h-12 w-auto"
               />
             </Link>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            {user?.fullName ? (
-              <Link
-                to={`/users/${user.id}`}
-                className="inline-flex min-w-0 items-center gap-3"
-              >
-                <ProfileImage
-                  src={user.profilePicture}
-                  className="h-16 w-16 rounded-full object-cover"
+            <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
+              {user?.fullName ? (
+                <Link
+                  to={`/users/${user.id}`}
+                  className="inline-flex min-w-0 items-center gap-2"
                 >
-                  <span className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-slate-200 text-xl font-semibold text-slate-700">
-                    {nameInitials(user.fullName)}
-                  </span>
-                </ProfileImage>
-                <span className="truncate text-2xl font-bold text-slate-900">{user.fullName}</span>
-              </Link>
-            ) : (
-              <span />
-            )}
-            <ThemeToggle />
+                  <ProfileImage
+                    src={user.profilePicture}
+                    className="h-9 w-9 shrink-0 rounded-full object-cover"
+                  >
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-700">
+                      {nameInitials(user.fullName)}
+                    </span>
+                  </ProfileImage>
+                  <span className="truncate text-sm font-semibold text-slate-900">{user.fullName}</span>
+                </Link>
+              ) : null}
+              <span className="shrink-0">
+                <ThemeToggle />
+              </span>
+              <button
+                type="button"
+                aria-label="Logout"
+                onClick={requestLogout}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Logout</span>
+              </button>
+            </div>
           </div>
-          <nav className="flex items-center gap-2 overflow-x-auto px-1 pb-1 pt-3">
-            <NavLink
-              to="/app"
-              end
-              className={({ isActive }) => sectionTabClass(isActive)}
-            >
-              Feed
-            </NavLink>
-            <NavLink
-              to="/friends"
-              end
-              className={({ isActive }) => sectionTabClass(isActive)}
-            >
-              Friends
-            </NavLink>
-            <NavLink
-              to="/messages"
-              end
-              className={({ isActive }) => sectionTabClass(isActive, 'relative ')}
-            >
-              Messages
-              {totalUnread > 0 ? (
-                <span className="absolute -right-2 -top-2 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-semibold leading-none text-white">
-                  {totalUnread > 99 ? '99+' : totalUnread}
-                </span>
-              ) : null}
-            </NavLink>
-            <NavLink
-              to="/marketplace"
-              end
-              className={({ isActive }) => sectionTabClass(isActive)}
-            >
-              Marketplace
-            </NavLink>
-            <NavLink
-              to="/notifications"
-              end
-              className={({ isActive }) => sectionTabClass(isActive, 'relative ')}
-            >
-              Notifications
-              {notificationUnread > 0 ? (
-                <span className="absolute -right-2 -top-2 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-semibold leading-none text-white">
-                  {notificationUnread > 99 ? '99+' : notificationUnread}
-                </span>
-              ) : null}
-            </NavLink>
-            <button
-              type="button"
-              onClick={requestLogout}
-              className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
-            >
-              Logout
-            </button>
+          <nav
+            aria-label="Main"
+            className="fixed inset-x-0 bottom-0 flex border-t border-slate-200 bg-white px-1 pb-1.5 pt-2 sm:static sm:gap-1.5 sm:border-0 sm:p-0 sm:pb-3"
+          >
+            {SECTIONS.map(({ to, label, Icon }) => {
+              const unread =
+                to === '/messages'
+                  ? totalUnread
+                  : to === '/notifications'
+                    ? notificationUnread
+                    : 0;
+              return (
+                <NavLink key={to} to={to} end className={({ isActive }) => sectionTabClass(isActive)}>
+                  <Icon className="h-5 w-5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+                  {label}
+                  {unread > 0 ? (
+                    <span className="absolute -top-1 left-1/2 z-10 ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[11px] font-semibold leading-none text-white sm:-right-2 sm:-top-2 sm:left-auto sm:ml-0">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  ) : null}
+                </NavLink>
+              );
+            })}
           </nav>
-        </header>
+        </div>
+      </header>
+      <div className="mx-auto max-w-3xl space-y-6 px-4 pt-6">
         {children}
       </div>
       <CallOverlay />

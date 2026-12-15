@@ -223,6 +223,9 @@ const friendsSlice = createSlice({
       }));
       if (state.selectedProfile?.user) {
         state.selectedProfile.user = patch(state.selectedProfile.user);
+        if (state.selectedProfile.user.id === user.id && user.coverPhoto !== undefined) {
+          state.selectedProfile.user.coverPhoto = user.coverPhoto;
+        }
       }
     },
     socialCountsUpdated(state, action) {

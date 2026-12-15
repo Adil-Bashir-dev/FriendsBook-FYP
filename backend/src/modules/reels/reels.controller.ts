@@ -76,6 +76,14 @@ export class ReelsController {
     return this.reelsService.likeReel(req.user.userId, id);
   }
 
+  @Delete(':id/like')
+  unlike(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.reelsService.unlikeReel(req.user.userId, id);
+  }
+
   @Get(':id/likes')
   listLikers(
     @Req() req: { user: { userId: string } },

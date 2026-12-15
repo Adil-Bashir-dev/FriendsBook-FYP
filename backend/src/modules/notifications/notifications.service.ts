@@ -86,6 +86,24 @@ export class NotificationsService {
     return payload;
   }
 
+  /** Whether the recipient still has this exact notification from this person. */
+  async alreadySent(input: {
+    recipientId: string;
+    actorId: string;
+    type: NotificationType;
+    referenceId: string;
+  }): Promise<boolean> {
+    const found = await this.notificationModel
+      .exists({
+        recipientId: new Types.ObjectId(input.recipientId),
+        actorId: new Types.ObjectId(input.actorId),
+        type: input.type,
+        referenceId: new Types.ObjectId(input.referenceId),
+      })
+      .exec();
+    return Boolean(found);
+  }
+
   /**
    * Marks the original "sent you a friend request" notification so Accept/Decline
    * cannot be offered again after the request is accepted, declined, or cancelled.

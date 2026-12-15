@@ -299,7 +299,7 @@ export class PostsService {
       }
       await this.notifyPostOwner(updated, userId, NotificationType.LIKE, 'liked');
       const dto = await this.toPostDto(updated, userId);
-      await this.emitReactionUpdate(updated, dto);
+      await this.emitReactionUpdate(updated, dto, userId);
       return { message: 'Post liked.', post: dto };
     }
     if (liked) {
@@ -312,8 +312,25 @@ export class PostsService {
     await this.notifyPostOwner(post, userId, NotificationType.LIKE, 'liked');
 
     const dto = await this.toPostDto(post, userId);
-    await this.emitReactionUpdate(post, dto);
+    await this.emitReactionUpdate(post, dto, userId);
     return { message: 'Post liked.', post: dto };
+  }
+
+  /** Takes a like back. Unliking something that is not liked changes nothing. */
+  async unlikePost(userId: string, postId: string) {
+    const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(userId, post);
+    const uid = new Types.ObjectId(userId);
+    const updated = await this.postModel
+      .findOneAndUpdate(
+        { _id: post._id, likes: uid },
+        { $pull: { likes: uid } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    const dto = await this.toPostDto(updated ?? post, userId);
+    if (updated) await this.emitReactionUpdate(updated, dto);
+    return { message: 'Like removed.', post: dto };
   }
 
   async dislikePost(userId: string, postId: string) {
@@ -628,6 +645,18 @@ export class PostsService {
   ) {
     const ownerId = post.authorId.toString();
     if (ownerId === actorId) return;
+    // Liking, unliking and liking again must not notify the owner each time.
+    if (
+      type === NotificationType.LIKE &&
+      (await this.notificationsService.alreadySent({
+        recipientId: ownerId,
+        actorId,
+        type,
+        referenceId: post._id.toString(),
+      }))
+    ) {
+      return;
+    }
 
     const actor = await this.usersService.findById(actorId);
     const name = actor?.fullName || 'Someone';
@@ -658,7 +687,12 @@ export class PostsService {
     };
   }
 
-  private async emitReactionUpdate(post: PostDocument, dto: Awaited<ReturnType<PostsService['toPostDto']>>) {
+  /** likedBy is set only for a new like, so the owner's screen can celebrate it. */
+  private async emitReactionUpdate(
+    post: PostDocument,
+    dto: Awaited<ReturnType<PostsService['toPostDto']>>,
+    likedBy?: string,
+  ) {
     const audience = await this.friendsService.getContentAudienceIds(
       post.authorId.toString(),
     );
@@ -671,6 +705,8 @@ export class PostsService {
       commentCount: dto.commentCount,
       likes: dto.likes,
       dislikes: dto.dislikes,
+      authorId: post.authorId.toString(),
+      likedBy,
     });
   }
 
@@ -703,6 +739,24 @@ export class PostsService {
     return post;
   }
 
+  /** Shown under the post in the feed. Only looked up when there is something to show. */
+  private async latestComment(post: PostDocument) {
+    if (!post.commentCount) return null;
+    const comment = await this.commentModel
+      .findOne({ postId: post._id, isDeleted: false })
+      .sort({ createdAt: -1 })
+      .exec();
+    if (!comment) return null;
+    const author = await this.usersService.findById(comment.authorId.toString());
+    return {
+      id: comment._id.toString(),
+      authorId: comment.authorId.toString(),
+      author: author ? this.usersService.toPublicUser(author) : null,
+      content: comment.content,
+      createdAt: comment.createdAt,
+    };
+  }
+
   async toPostDto(post: PostDocument, viewerId?: string) {
     const author = await this.usersService.findById(post.authorId.toString());
     const likes = post.likes.map((id) => id.toString());
@@ -731,6 +785,7 @@ export class PostsService {
       likeCount: likes.length,
       dislikeCount: dislikes.length,
       commentCount: post.commentCount,
+      latestComment: await this.latestComment(post),
       shareCount,
       viewerHasShared,
       status: post.status,

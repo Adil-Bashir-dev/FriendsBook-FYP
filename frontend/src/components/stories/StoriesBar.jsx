@@ -3,8 +3,8 @@ import { Plus } from 'lucide-react';
 import { useSelector } from 'react-redux';
 import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
+import { StorySkeleton } from '../ui/Skeleton';
 
-const UNSEEN_COLOR = 'var(--fb-accent)';
 const SEEN_COLOR = 'var(--fb-muted)';
 
 function storyIsUnseen(story) {
@@ -19,10 +19,17 @@ function storyRingBackground(stories) {
   const stops = Array.from({ length: count }, (_, index) => {
     const start = index * slice;
     const end = (index + 1) * slice;
-    const color = storyIsUnseen(list[index]) ? UNSEEN_COLOR : SEEN_COLOR;
-    if (count === 1) return `${color} 0% 100%`;
+    const unseen = storyIsUnseen(list[index]);
+    if (count === 1) {
+      return unseen
+        ? 'var(--fb-accent), var(--fb-glow), var(--fb-accent-2), var(--fb-accent)'
+        : `${SEEN_COLOR} 0% 100%`;
+    }
     const colorEnd = Math.max(start, end - gap);
-    return `${color} ${start}% ${colorEnd}%, var(--fb-surface) ${colorEnd}% ${end}%`;
+    const color = unseen
+      ? `var(--fb-accent) ${start}%, var(--fb-glow) ${(start + colorEnd) / 2}%, var(--fb-accent-2) ${colorEnd}%`
+      : `${SEEN_COLOR} ${start}% ${colorEnd}%`;
+    return `${color}, var(--fb-surface) ${colorEnd}% ${end}%`;
   });
   return `conic-gradient(${stops.join(', ')})`;
 }
@@ -244,9 +251,7 @@ function StoriesBar({
 
       {children}
 
-      {loading ? (
-        <p className="text-sm text-slate-500">Loading stories…</p>
-      ) : null}
+      {loading ? <StorySkeleton /> : null}
 
       {!loading && orderedRings.length > 0 ? (
         <div className="flex gap-3 overflow-x-auto pb-1">

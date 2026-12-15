@@ -165,6 +165,69 @@ export class UsersController {
     };
   }
 
+  /** Back to initials everywhere. Removing when there is no picture is not an error. */
+  @Delete('me/avatar')
+  async removeAvatar(@Req() req: { user: { userId: string } }) {
+    const current = await this.usersService.findById(req.user.userId);
+    const user = await this.usersService.removeProfilePicture(req.user.userId);
+    await this.mediaService.deleteStoredUpload(current?.profilePicture);
+    await this.broadcastUser(user);
+    return {
+      message: 'Profile picture removed.',
+      user: this.usersService.toSelfUser(user),
+    };
+  }
+
+  @Post('me/cover')
+  @UseInterceptors(
+    FileInterceptor('cover', {
+      storage: memoryStorage(),
+      limits: { fileSize: IMAGE_MAX_BYTES },
+    }),
+  )
+  async uploadCover(
+    @Req() req: { user: { userId: string } },
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Choose a cover photo.');
+    }
+    const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
+    if (!(IMAGE_MIME_TYPES as readonly string[]).includes(mime)) {
+      throw new BadRequestException('Use a JPG, PNG, or GIF image.');
+    }
+    const current = await this.usersService.findById(req.user.userId);
+    const [stored] = await this.mediaService.saveUploads([file], {
+      allowImages: true,
+      allowVideo: false,
+      imageMimeTypes: IMAGE_MIME_TYPES,
+      imageMaxBytes: IMAGE_MAX_BYTES,
+    });
+    const user = await this.usersService.setCoverPhoto(
+      req.user.userId,
+      stored.url,
+    );
+    await this.mediaService.deleteStoredUpload(current?.coverPhoto);
+    await this.broadcastUser(user);
+    return {
+      message: 'Cover photo updated.',
+      user: this.usersService.toSelfUser(user),
+    };
+  }
+
+  /** Back to the default cover. Removing when there is none is not an error. */
+  @Delete('me/cover')
+  async removeCover(@Req() req: { user: { userId: string } }) {
+    const current = await this.usersService.findById(req.user.userId);
+    const user = await this.usersService.removeCoverPhoto(req.user.userId);
+    await this.mediaService.deleteStoredUpload(current?.coverPhoto);
+    await this.broadcastUser(user);
+    return {
+      message: 'Cover photo removed.',
+      user: this.usersService.toSelfUser(user),
+    };
+  }
+
   @Get('search')
   async search(
     @Req() req: { user: { userId: string } },

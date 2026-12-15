@@ -101,6 +101,36 @@ export class UsersService {
     return user;
   }
 
+  async removeProfilePicture(userId: string): Promise<UserDocument> {
+    return this.clearPhoto(userId, 'profilePicture');
+  }
+
+  async setCoverPhoto(userId: string, url: string): Promise<UserDocument> {
+    return this.requireUpdated(userId, { coverPhoto: url });
+  }
+
+  async removeCoverPhoto(userId: string): Promise<UserDocument> {
+    return this.clearPhoto(userId, 'coverPhoto');
+  }
+
+  /** Uses $unset because Mongoose ignores undefined values in an update. */
+  private async clearPhoto(
+    userId: string,
+    field: 'profilePicture' | 'coverPhoto',
+  ): Promise<UserDocument> {
+    const user = await this.userModel
+      .findByIdAndUpdate(
+        userId,
+        { $unset: { [field]: 1 } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (!user || !user.isActive) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
+  }
+
   async completeOnboarding(
     userId: string,
     interests: InterestCategory[],
@@ -159,7 +189,7 @@ export class UsersService {
   }
 
   /**
-   * How a user appears to others. A private profile only shows its name and picture
+   * How a user appears to others. A private profile only shows its name and profile picture
    * unless the caller has checked that this viewer may see it.
    */
   toPublicUser(user: UserDocument, canViewProfile = false) {
@@ -170,6 +200,7 @@ export class UsersService {
       fullName: user.fullName,
       email: showDetails ? user.email : '',
       profilePicture: user.profilePicture ?? null,
+      coverPhoto: showDetails ? (user.coverPhoto ?? null) : null,
       bio: showDetails ? (user.bio ?? '') : '',
       location: showDetails ? (user.location ?? '') : '',
       interests: showDetails ? (user.interests ?? []) : [],

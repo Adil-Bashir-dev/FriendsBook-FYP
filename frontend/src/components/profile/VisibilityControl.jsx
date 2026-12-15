@@ -45,7 +45,7 @@ function VisibilityControl({ value, onChanged }) {
   };
 
   return (
-    <div className="mb-4 ml-auto w-52 text-right sm:absolute sm:right-5 sm:top-5 sm:mb-0">
+    <div className="relative ml-auto w-52 rounded-2xl bg-white p-2 text-right sm:absolute sm:right-5 sm:top-5 sm:z-10">
       <div
         role="group"
         aria-label="Profile visibility"

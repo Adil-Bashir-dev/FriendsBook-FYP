@@ -88,6 +88,14 @@ export class PostsController {
     return this.postsService.likePost(req.user.userId, id);
   }
 
+  @Delete(':id/like')
+  unlike(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.postsService.unlikePost(req.user.userId, id);
+  }
+
   @Post(':id/dislike')
   dislike(
     @Req() req: { user: { userId: string } },

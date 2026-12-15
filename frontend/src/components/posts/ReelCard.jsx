@@ -8,6 +8,7 @@ import { mediaSrc } from '../../utils/mediaSrc';
 import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
+import AutoPlayVideo from './AutoPlayVideo';
 import ReelActions from './ReelActions';
 
 function PersonFace({ user, name }) {
@@ -62,7 +63,7 @@ function ReelCard({ reel, currentUserId, onDelete }) {
   if (!reel) return null;
 
   return (
-    <article className="rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200">
+    <article className="fb-card rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200">
       <div className="relative z-20 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <button
@@ -128,12 +129,9 @@ function ReelCard({ reel, currentUserId, onDelete }) {
       {reel.caption ? (
         <p className="mt-2 whitespace-pre-wrap text-sm text-slate-800">{reel.caption}</p>
       ) : null}
-      <video
+      <AutoPlayVideo
         className="mt-3 block max-h-96 w-full rounded-lg bg-black"
         src={mediaSrc(reel.videoUrl, reel.author, accessToken)}
-        controls
-        playsInline
-        preload="metadata"
       />
       <ReelActions reel={reel} />
     </article>

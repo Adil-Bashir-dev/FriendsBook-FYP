@@ -52,7 +52,6 @@ function MarketplacePage() {
     page,
     total,
     hasMore,
-    fromCache,
     widened,
     personalization,
     disclaimer,
@@ -380,7 +379,7 @@ function MarketplacePage() {
                       setShowLocationPicker(false);
                     }}
                   >
-                    {city || 'Use profile / demo default'}
+                    {city || 'My location'}
                   </button>
                 ))}
               </div>
@@ -428,12 +427,12 @@ function MarketplacePage() {
           </div>
 
           <p className="mt-3 text-xs text-slate-500">
-            {fromCache ? 'Serving cached listings. ' : ''}
             {widened ? 'Showing widened results. ' : ''}
-            Personalized with{' '}
-            {personalization?.locationSource || 'demo_default'} location
-            {personalization?.interests?.length
-              ? ` · interests: ${personalization.interests.join(', ')}`
+            {personalization?.location
+              ? `Showing ads for ${personalization.location}`
+              : 'Showing ads for you'}
+            {personalization?.interestsSource === 'profile' && personalization.interests?.length
+              ? ` · based on your interests: ${personalization.interests.join(', ')}`
               : ''}
             .
           </p>

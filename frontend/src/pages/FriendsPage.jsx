@@ -4,6 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AppShell from '../components/layout/AppShell';
+import Toasts from '../components/ui/Toasts';
 import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import {
@@ -136,8 +137,10 @@ function FriendsPage() {
 
   return (
     <AppShell title="Friends">
-      <Alert type="error" message={error} />
-      <Alert type="success" message={info} />
+      <Toasts>
+        <Alert type="error" message={error} />
+        <Alert type="success" message={info} />
+      </Toasts>
 
       <section className="overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
         <div className="border-b border-[color:var(--fb-border)] bg-[linear-gradient(135deg,color-mix(in_srgb,var(--fb-accent)_18%,var(--fb-surface)),color-mix(in_srgb,var(--fb-glow)_10%,var(--fb-surface)))] px-4 py-4 sm:px-5">

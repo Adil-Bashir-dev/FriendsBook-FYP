@@ -4,12 +4,15 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import ConfirmDialog from '../components/ConfirmDialog';
+import OnlineFriends from '../components/friends/OnlineFriends';
 import AppShell from '../components/layout/AppShell';
+import Toasts from '../components/ui/Toasts';
 import FeedEnd from '../components/posts/FeedEnd';
 import ImageCropper, { cropImageFile } from '../components/posts/ImageCropper';
 import PostCard from '../components/posts/PostCard';
 import ReelCard from '../components/posts/ReelCard';
 import StoriesBar from '../components/stories/StoriesBar';
+import { PostSkeleton } from '../components/ui/Skeleton';
 import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import { fetchCurrentUser } from '../features/auth/authSlice';
@@ -485,8 +488,11 @@ function AppHomePage() {
 
   return (
     <AppShell title="Home Feed">
-      <Alert type="error" message={feedError} />
-      <Alert type="success" message={feedInfo} />
+      <OnlineFriends />
+      <Toasts>
+        <Alert type="error" message={feedError} />
+        <Alert type="success" message={feedInfo} />
+      </Toasts>
 
       {focusPostId ? (
         <section className="space-y-4">
@@ -542,7 +548,7 @@ function AppHomePage() {
               This post is no longer available.
             </p>
           ) : (
-            <p className="text-sm text-slate-500">Loading post…</p>
+            <PostSkeleton count={1} />
           )}
         </section>
       ) : (
@@ -867,7 +873,8 @@ function AppHomePage() {
         </section>
       ) : null}
 
-      {status === 'loading' ? (
+      {status === 'loading' && items.length === 0 ? <PostSkeleton /> : null}
+      {status === 'loading' && items.length > 0 ? (
         <p className="text-sm text-slate-500">Loading feed…</p>
       ) : null}
 

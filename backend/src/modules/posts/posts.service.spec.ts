@@ -26,7 +26,7 @@ describe('PostsService', () => {
     findById: jest.Mock;
     find: jest.Mock;
   };
-  let commentModel: { create: jest.Mock; find: jest.Mock };
+  let commentModel: { create: jest.Mock; find: jest.Mock; findOne: jest.Mock };
   let reportModel: { create: jest.Mock };
   let mediaService: { saveUploads: jest.Mock };
   let moderationService: {
@@ -34,7 +34,10 @@ describe('PostsService', () => {
     attachContentId: jest.Mock;
     rescanReportedPost: jest.Mock;
   };
-  let notificationsService: { createNotification: jest.Mock };
+  let notificationsService: {
+    createNotification: jest.Mock;
+    alreadySent: jest.Mock;
+  };
   let notificationsGateway: { emitToUsers: jest.Mock };
   let categorizationService: { kick: jest.Mock };
   let friendsService: {
@@ -53,6 +56,12 @@ describe('PostsService', () => {
         exec: async () => {
           const doc = await postModel.findById().exec();
           if (!doc) return null;
+          const gone = update.$pull?.likes;
+          if (gone) {
+            if (!doc.likes.some((id) => id.equals(gone))) return null;
+            doc.likes = doc.likes.filter((id) => !id.equals(gone));
+            return doc;
+          }
           const uid = update.$addToSet?.likes;
           if (!uid || doc.likes.some((id) => id.equals(uid))) return null;
           doc.dislikes = doc.dislikes.filter((id) => !id.equals(uid));
@@ -64,6 +73,10 @@ describe('PostsService', () => {
     commentModel = {
       create: jest.fn(),
       find: jest.fn(),
+      findOne: jest.fn().mockReturnValue({
+        sort: () => ({ exec: async () => null }),
+        exec: async () => null,
+      }),
     };
     reportModel = { create: jest.fn() };
     mediaService = { saveUploads: jest.fn().mockResolvedValue([]) };
@@ -87,7 +100,10 @@ describe('PostsService', () => {
         hidden: false,
       }),
     };
-    notificationsService = { createNotification: jest.fn() };
+    notificationsService = {
+      createNotification: jest.fn(),
+      alreadySent: jest.fn().mockResolvedValue(false),
+    };
     notificationsGateway = { emitToUsers: jest.fn() };
     categorizationService = { kick: jest.fn() };
     friendsService = {
@@ -204,6 +220,79 @@ describe('PostsService', () => {
     expect(notificationsService.createNotification).not.toHaveBeenCalled();
   });
 
+  describe('unliking', () => {
+    const likedPost = (over = {}) => ({
+      _id: new Types.ObjectId(postId),
+      authorId: new Types.ObjectId(userId),
+      content: 'Hi',
+      mediaUrls: [],
+      mediaType: PostMediaType.NONE,
+      likes: [new Types.ObjectId(otherId)] as Types.ObjectId[],
+      dislikes: [] as Types.ObjectId[],
+      commentCount: 0,
+      isDeleted: false,
+      status: PostStatus.PUBLISHED,
+      ...over,
+    });
+
+    it('takes the like back and tells the audience once', async () => {
+      const doc = likedPost();
+      postModel.findById.mockReturnValue({ exec: async () => doc });
+
+      const result = await service.unlikePost(otherId, postId);
+      expect(result.post).toMatchObject({ likeCount: 0, viewerReaction: null });
+      expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
+        expect.anything(),
+        'reaction:update',
+        expect.objectContaining({ postId, likeCount: 0, likes: [] }),
+      );
+
+      notificationsGateway.emitToUsers.mockClear();
+      await service.unlikePost(otherId, postId);
+      expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
+    });
+
+    it('does not notify the owner again when the like comes back', async () => {
+      const doc = likedPost({ likes: [] });
+      postModel.findById.mockReturnValue({ exec: async () => doc });
+      await service.likePost(otherId, postId);
+      await service.unlikePost(otherId, postId);
+      notificationsService.alreadySent.mockResolvedValue(true);
+      await service.likePost(otherId, postId);
+
+      expect(doc.likes.map(String)).toEqual([otherId]);
+      expect(notificationsService.createNotification).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('includes the latest comment only when the post has comments', async () => {
+    const doc = {
+      _id: new Types.ObjectId(postId),
+      authorId: new Types.ObjectId(otherId),
+      likes: [],
+      dislikes: [],
+      commentCount: 0,
+    };
+    expect((await service.toPostDto(doc as never)).latestComment).toBeNull();
+    expect(commentModel.findOne).not.toHaveBeenCalled();
+
+    const comment = {
+      _id: new Types.ObjectId(),
+      authorId: new Types.ObjectId(userId),
+      content: 'Nice one',
+      createdAt: new Date(),
+    };
+    commentModel.findOne.mockReturnValue({
+      sort: () => ({ exec: async () => comment }),
+    });
+    const dto = await service.toPostDto({ ...doc, commentCount: 1 } as never);
+    expect(dto.latestComment).toMatchObject({ content: 'Nice one', authorId: userId });
+    expect(commentModel.findOne).toHaveBeenCalledWith({
+      postId: doc._id,
+      isDeleted: false,
+    });
+  });
+
   it('refuses every action on a post of a profile the viewer cannot see', async () => {
     postModel.findById.mockReturnValue({
       exec: jest.fn().mockResolvedValue({
@@ -219,6 +308,7 @@ describe('PostsService', () => {
     for (const attempt of [
       () => service.getPost(userId, postId),
       () => service.likePost(userId, postId),
+      () => service.unlikePost(userId, postId),
       () => service.dislikePost(userId, postId),
       () => service.listComments(userId, postId),
       () => service.addComment(userId, postId, 'hi'),

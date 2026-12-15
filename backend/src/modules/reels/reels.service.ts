@@ -228,13 +228,31 @@ export class ReelsService {
       throw new BadRequestException('You cannot like your own reel.');
     }
     const uid = new Types.ObjectId(userId);
-    if (!reel.likes.some((id) => id.equals(uid))) {
+    const newLike = !reel.likes.some((id) => id.equals(uid));
+    if (newLike) {
       reel.likes.push(uid);
       await reel.save();
     }
     const dto = await this.toReelDto(reel, userId);
-    this.emitEngagement(reel, dto);
+    this.emitEngagement(reel, dto, undefined, newLike ? userId : undefined);
     return { message: 'Reel liked.', reel: dto };
+  }
+
+  /** Takes a like back. Unliking something that is not liked changes nothing. */
+  async unlikeReel(userId: string, reelId: string) {
+    const reel = await this.getPublishedReelOrThrow(reelId);
+    await this.assertCanViewReel(userId, reel);
+    const uid = new Types.ObjectId(userId);
+    const updated = await this.reelModel
+      .findOneAndUpdate(
+        { _id: reel._id, likes: uid },
+        { $pull: { likes: uid } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    const dto = await this.toReelDto(updated ?? reel, userId);
+    if (updated) this.emitEngagement(updated, dto);
+    return { message: 'Like removed.', reel: dto };
   }
 
   async listLikers(viewerId: string, reelId: string) {
@@ -411,6 +429,7 @@ export class ReelsService {
     reel: ReelDocument,
     dto: { likeCount: number; commentCount: number; shareCount: number; likes: string[] },
     sharerId?: string,
+    likedBy?: string,
   ) {
     void this.friendsService
       .getContentAudienceIds(reel.authorId.toString())
@@ -423,6 +442,8 @@ export class ReelsService {
           shareCount: dto.shareCount,
           likes: dto.likes,
           sharerId,
+          authorId: reel.authorId.toString(),
+          likedBy,
         });
       })
       .catch(() => undefined);
@@ -457,6 +478,24 @@ export class ReelsService {
     return reel;
   }
 
+  /** Shown under the reel in the feed. Only looked up when there is something to show. */
+  private async latestComment(reel: ReelDocument) {
+    if (!reel.commentCount) return null;
+    const comment = await this.commentModel
+      .findOne({ reelId: reel._id, isDeleted: false })
+      .sort({ createdAt: -1 })
+      .exec();
+    if (!comment) return null;
+    const author = await this.usersService.findById(comment.authorId.toString());
+    return {
+      id: comment._id.toString(),
+      authorId: comment.authorId.toString(),
+      author: author ? this.usersService.toPublicUser(author) : null,
+      content: comment.content,
+      createdAt: comment.createdAt,
+    };
+  }
+
   async toReelDto(reel: ReelDocument, viewerId?: string) {
     const author = await this.usersService.findById(reel.authorId.toString());
     const likes = reel.likes.map((id) => id.toString());
@@ -480,6 +519,7 @@ export class ReelsService {
       likes,
       likeCount: likes.length,
       commentCount: reel.commentCount || 0,
+      latestComment: await this.latestComment(reel),
       shareCount,
       viewerHasLiked: viewerId ? likes.includes(viewerId) : false,
       viewerHasShared,

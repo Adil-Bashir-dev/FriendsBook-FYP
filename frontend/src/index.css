@@ -433,3 +433,179 @@ select:focus-visible {
   outline: 2px solid var(--fb-accent-2);
   outline-offset: 2px;
 }
+
+/* ---- Motion and polish ---- */
+
+/* In the base layer, so a component's own transition utilities still win. */
+@layer base {
+  button {
+    transition: scale 120ms ease-out;
+  }
+}
+
+button:not(:disabled):not([aria-disabled='true']):active {
+  scale: 0.97;
+}
+
+/* One corner radius for every control. */
+:where(button, a, input, select, textarea).rounded,
+:where(button, a, input, select, textarea).rounded-lg {
+  border-radius: 0.75rem;
+}
+
+/*
+ * Post cards contain their own full-screen popups. A transform, a filter or an animation that
+ * fills forwards would trap those popups inside the card, so hovering only changes the shadow.
+ */
+.fb-card {
+  animation: fb-card-in 260ms ease-out backwards;
+  transition: box-shadow 200ms ease-out;
+}
+
+@media (hover: hover) {
+  .fb-card.rounded-2xl:hover {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--fb-accent) 30%, transparent),
+      0 22px 52px color-mix(in srgb, var(--fb-accent) 24%, transparent);
+  }
+}
+
+@keyframes fb-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.fb-heart-pop {
+  animation: fb-heart-pop 320ms ease-out;
+}
+
+@keyframes fb-heart-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  45% {
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.fb-skeleton {
+  background: linear-gradient(
+    100deg,
+    var(--fb-elevated) 30%,
+    var(--fb-hover) 50%,
+    var(--fb-elevated) 70%
+  );
+  background-size: 200% 100%;
+  animation: fb-shimmer 1.4s linear infinite;
+}
+
+@keyframes fb-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+.fb-cover {
+  background:
+    radial-gradient(420px 220px at 85% 0%, color-mix(in srgb, var(--fb-glow) 60%, transparent), transparent 70%),
+    linear-gradient(115deg, #6d28d9 0%, #7c3aed 45%, #0891b2 100%);
+}
+
+.fb-avatar-ring {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, var(--fb-accent), var(--fb-glow), var(--fb-accent-2));
+  box-shadow:
+    0 0 0 4px var(--fb-surface),
+    0 10px 34px color-mix(in srgb, var(--fb-glow) 45%, transparent);
+}
+
+.fb-typing-dot {
+  height: 0.375rem;
+  width: 0.375rem;
+  border-radius: 9999px;
+  background: var(--fb-muted);
+  animation: fb-typing 1.2s ease-in-out infinite;
+}
+
+.fb-typing-dot:nth-child(2) {
+  animation-delay: 150ms;
+}
+
+.fb-typing-dot:nth-child(3) {
+  animation-delay: 300ms;
+}
+
+@keyframes fb-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* Above every popup; clicks go straight through to the page. */
+.fb-hearts {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fb-hearts > span {
+  position: absolute;
+  top: 100%;
+  margin-left: -1rem;
+  opacity: 0;
+  animation: fb-heart-float 3s ease-out both;
+  will-change: transform, opacity;
+}
+
+@keyframes fb-heart-float {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.4);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(calc(var(--sway) * 0.5), -14vh) scale(1.1) rotate(var(--tilt));
+  }
+  45% {
+    transform: translate(calc(var(--sway) * -0.6), -52vh) scale(1) rotate(calc(var(--tilt) * -1));
+  }
+  75% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--sway), -112vh) scale(0.9) rotate(var(--tilt));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-typing-dot,
+  .fb-card,
+  .fb-heart-pop,
+  .fb-skeleton {
+    animation: none;
+  }
+
+  button:not(:disabled):not([aria-disabled='true']):active {
+    scale: none;
+  }
+}

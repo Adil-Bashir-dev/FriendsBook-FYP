@@ -11,9 +11,19 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
-import { loadComments, loadPostLikers, loadPostSharers } from '../../features/feed/feedSlice';
+import {
+  loadComments,
+  loadPostLikers,
+  loadPostSharers,
+  unlikePost,
+} from '../../features/feed/feedSlice';
 import { openAuthorStory } from '../../features/stories/storiesSlice';
 import { StoryAvatarRing } from '../stories/StoriesBar';
+import EmptyState from '../ui/EmptyState';
+import { RowSkeleton } from '../ui/Skeleton';
+import AutoPlayVideo from './AutoPlayVideo';
+import CommentPreview from './CommentPreview';
+import LikeButton from './LikeButton';
 import Alert from '../auth/Alert';
 import { mediaSrc } from '../../utils/mediaSrc';
 import ProfileImage from '../ProfileImage';
@@ -30,6 +40,40 @@ function PersonFace({ user, name }) {
         {nameInitials(name)}
       </span>
     </ProfileImage>
+  );
+}
+
+const GRID_LIMIT = 4;
+
+/** Two or more photos share one frame; the rest are counted on the last tile. */
+function PhotoTiles({ urls, onOpen }) {
+  const shown = urls.slice(0, GRID_LIMIT);
+  const hidden = urls.length - shown.length;
+  return (
+    <div
+      className={`mt-3 grid grid-cols-2 gap-1 overflow-hidden rounded-xl ${
+        shown.length === 2 ? 'h-64 grid-rows-1 sm:h-80' : 'h-80 grid-rows-2 sm:h-96'
+      }`}
+    >
+      {shown.map((url, index) => (
+        <button
+          key={`${url}-${index}`}
+          type="button"
+          className={`relative min-h-0 bg-slate-100 ${
+            shown.length === 3 && index === 0 ? 'row-span-2' : ''
+          }`}
+          aria-label={`Open image ${index + 1} of ${urls.length}`}
+          onClick={() => onOpen(index)}
+        >
+          <img src={url} alt="" className="h-full w-full object-cover" />
+          {hidden > 0 && index === shown.length - 1 ? (
+            <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-2xl font-semibold text-white">
+              +{hidden}
+            </span>
+          ) : null}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -58,14 +102,14 @@ function PostMedia({ urls, mediaType }) {
 
   return (
     <>
+      {mediaType !== 'video' && count > 1 ? (
+        <PhotoTiles urls={urls} onOpen={setViewerIndex} />
+      ) : (
       <div className="mt-3 grid gap-2">
         {mediaType === 'video' && count === 1 ? (
-          <video
+          <AutoPlayVideo
             className="block max-h-96 w-full rounded-lg bg-black"
             src={urls[0]}
-            controls
-            playsInline
-            preload="metadata"
           />
         ) : (
           urls.map((url, index) =>
@@ -103,6 +147,7 @@ function PostMedia({ urls, mediaType }) {
           )
         )}
       </div>
+      )}
       {open ? (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4"
@@ -190,6 +235,7 @@ function PostCard({
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [unliking, setUnliking] = useState(false);
   const accessToken = useSelector((state) => state.auth.accessToken);
   const likers = useSelector((state) =>
     post?.id ? state.feed.likersByPost[post.id] : null,
@@ -278,7 +324,7 @@ function PostCard({
     <article
       id={share ? `share-${share.id}` : `post-${post.id}`}
       data-post-id={post.id}
-      className="rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200"
+      className="fb-card rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200"
     >
       {share ? (
         <p className="mb-3 text-sm text-slate-600">
@@ -368,32 +414,54 @@ function PostCard({
         />
       ) : null}
 
-      <div className="relative z-10 mt-3 flex items-center gap-4 text-sm text-slate-700">
+      <div className="relative z-10 mt-4 flex items-center gap-6 text-sm text-slate-700">
+        <LikeButton
+          liked={liked}
+          count={post.likeCount ?? 0}
+          pending={likePending || unliking}
+          canLike={!isOwner}
+          onShowLikes={() => setPanel('likes')}
+          onLike={async () => {
+            showActionResult(await onLike(post.id), 'Post liked.', 'Failed to like post');
+          }}
+          onUnlike={async () => {
+            setUnliking(true);
+            const result = await dispatch(unlikePost(post.id));
+            setUnliking(false);
+            showActionResult(result, 'Like removed.', 'Failed to remove your like');
+          }}
+        />
         <button
           type="button"
-          className="inline-flex items-center gap-1.5"
-          onClick={() => setPanel('likes')}
-        >
-          <Heart className={`h-4 w-4 ${liked ? 'fill-rose-500 text-rose-500' : ''}`} />
-          {post.likeCount ?? 0}
-        </button>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1.5"
+          aria-label={`${post.commentCount ?? 0} comments`}
+          className="inline-flex items-center gap-2 hover:text-slate-900"
           onClick={() => setPanel('comments')}
         >
-          <MessageCircle className="h-4 w-4" />
+          <MessageCircle className="h-5 w-5" aria-hidden="true" />
           {post.commentCount ?? 0}
         </button>
         <button
           type="button"
-          className="inline-flex items-center gap-1.5"
+          aria-label={`${post.shareCount ?? 0} shares`}
+          className="inline-flex items-center gap-2 hover:text-slate-900"
           onClick={() => setPanel('shares')}
         >
-          <Share2 className="h-4 w-4" />
+          <Share2 className="h-5 w-5" aria-hidden="true" />
           {post.shareCount ?? 0}
         </button>
       </div>
+
+      <CommentPreview
+        comment={post.latestComment}
+        count={post.commentCount}
+        onOpen={() => setPanel('comments')}
+      />
+
+      {!panel && notice?.type === 'error' ? (
+        <div className="mt-3">
+          <Alert type="error" message={notice.message} />
+        </div>
+      ) : null}
 
       {panel ? (
         <div
@@ -427,9 +495,13 @@ function PostCard({
               <Alert type={notice?.type === 'error' ? 'error' : 'success'} message={notice?.message} />
               {panel === 'likes' ? (
                 likers == null ? (
-                  <p className="text-sm text-slate-500">Loading likes…</p>
+                  <RowSkeleton label="Loading likes…" />
                 ) : likers.length === 0 ? (
-                  <p className="text-sm text-slate-500">No likes yet.</p>
+                  <EmptyState
+                    icon={Heart}
+                    title="No likes yet"
+                    text={isOwner ? 'Likes from other people will show up here.' : 'Be the first to like this.'}
+                  />
                 ) : (
                   likers.map((person) => (
                     <Link
@@ -447,9 +519,13 @@ function PostCard({
 
               {panel === 'shares' ? (
                 sharers == null ? (
-                  <p className="text-sm text-slate-500">Loading shares…</p>
+                  <RowSkeleton label="Loading shares…" />
                 ) : sharers.length === 0 ? (
-                  <p className="text-sm text-slate-500">No shares yet.</p>
+                  <EmptyState
+                    icon={Share2}
+                    title="No shares yet"
+                    text={isOwner ? 'People who share this will show up here.' : 'Share it with your friends.'}
+                  />
                 ) : (
                   sharers.map((item) => (
                     <div key={item.id} className="flex items-center justify-between gap-3">
@@ -471,9 +547,13 @@ function PostCard({
 
               {panel === 'comments' ? (
                 comments == null ? (
-                  <p className="text-sm text-slate-500">Loading comments…</p>
+                  <RowSkeleton label="Loading comments…" />
                 ) : comments.length === 0 ? (
-                  <p className="text-sm text-slate-500">No comments yet.</p>
+                  <EmptyState
+                    icon={MessageCircle}
+                    title="No comments yet"
+                    text={isOwner ? 'Comments from other people will show up here.' : 'Be the first to say something.'}
+                  />
                 ) : (
                   comments.map((comment) => (
                     <div

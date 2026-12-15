@@ -1,11 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageCircle, Mic, MoreVertical, Pencil, Phone, Smile, Trash2 } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Image as ImageIcon,
+  MessageCircle,
+  Mic,
+  MoreVertical,
+  Pencil,
+  Phone,
+  Smile,
+  Trash2,
+  Video,
+} from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import AppShell from '../components/layout/AppShell';
+import Toasts from '../components/ui/Toasts';
+import EmptyState from '../components/ui/EmptyState';
+import { RowSkeleton } from '../components/ui/Skeleton';
 import {
   clearChatMessages,
   clearFriendMatches,
@@ -24,7 +38,7 @@ import {
 } from '../features/chat/chatSlice';
 import { formatCallLog, requestOutgoingCall } from '../features/calls/callSession';
 import { getAppSocket } from '../services/socket';
-import { formatTimestamp } from '../utils/time';
+import { dayLabel, formatTimestamp } from '../utils/time';
 
 const TYPING_HIDE_MS = 3000;
 const CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
@@ -309,6 +323,14 @@ function ChatPage() {
     dispatch(setActiveConversation(id));
     getAppSocket()?.emit('chat:active', { conversationId: id });
     dispatch(loadMessages({ conversationId: id }));
+  };
+
+  /** Phones show one thing at a time: this goes back from the conversation to the list. */
+  const closeConversation = () => {
+    emitTyping(false);
+    if (recording) stopRecording();
+    dispatch(setActiveConversation(null));
+    getAppSocket()?.emit('chat:active', { conversationId: null });
   };
 
   const emitTyping = (isTyping) => {
@@ -611,7 +633,9 @@ function ChatPage() {
 
   return (
     <AppShell title="Messages">
-      <Alert type="error" message={error} />
+      <Toasts>
+        <Alert type="error" message={error} />
+      </Toasts>
 
       <section className="overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
         <div className="bg-[linear-gradient(135deg,color-mix(in_srgb,var(--fb-accent)_18%,var(--fb-surface)),color-mix(in_srgb,var(--fb-glow)_10%,var(--fb-surface)))] px-4 py-4 sm:px-5">
@@ -629,8 +653,12 @@ function ChatPage() {
         </div>
       </section>
 
-      <div className="grid h-[70vh] min-h-[28rem] grid-rows-2 gap-4 md:grid-cols-[240px_minmax(0,1fr)] md:grid-rows-1">
-        <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200">
+      <div className="grid h-[70vh] min-h-[28rem] grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
+        <aside
+          className={`min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 p-3 ring-1 ring-slate-200 ${
+            active ? 'hidden md:flex' : 'flex'
+          }`}
+        >
           <input
             className="mb-3 w-full shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
             placeholder="Search people"
@@ -638,10 +666,14 @@ function ChatPage() {
             onChange={(e) => setFilter(e.target.value)}
           />
           {status === 'loading' && conversations.length === 0 ? (
-            <p className="text-sm text-slate-500">Loading…</p>
+            <RowSkeleton label="Loading conversations…" />
           ) : null}
           {!searching && status !== 'loading' && conversations.length === 0 ? (
-            <p className="text-sm text-slate-500">No conversations yet.</p>
+            <EmptyState
+              icon={MessageCircle}
+              title="No conversations yet"
+              text="Search for someone above to say hello."
+            />
           ) : null}
           {searching && friendSearchStatus === 'ready' && friendMatches.length === 0 ? (
             <p className="text-sm text-slate-500">No people match.</p>
@@ -728,14 +760,32 @@ function ChatPage() {
           </ul>
         </aside>
 
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200">
+        <section
+          className={`min-h-0 flex-col overflow-hidden rounded-2xl bg-white/90 ring-1 ring-slate-200 ${
+            active
+              ? 'flex max-md:fixed max-md:inset-x-0 max-md:top-0 max-md:z-[45] max-md:h-dvh max-md:rounded-none'
+              : 'hidden md:flex'
+          }`}
+        >
           {!active ? (
-            <div className="flex flex-1 items-center justify-center p-6 text-sm text-slate-500">
-              Select a conversation to start chatting.
+            <div className="flex flex-1 items-center justify-center p-6">
+              <EmptyState
+                icon={MessageCircle}
+                title="Your messages"
+                text="Select a conversation to start chatting."
+              />
             </div>
           ) : (
             <>
               <header className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-4 py-3">
+                <button
+                  type="button"
+                  aria-label="Back to conversations"
+                  className="-ml-2 rounded-full p-2 text-slate-700 hover:bg-slate-100 md:hidden"
+                  onClick={closeConversation}
+                >
+                  <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+                </button>
                 <button
                   type="button"
                   aria-label="Audio call"
@@ -750,8 +800,8 @@ function ChatPage() {
                   <Phone className="h-4 w-4" />
                 </button>
                 <PersonAvatar user={active.otherUser} online={active.otherOnline} />
-                <div>
-                  <p className="font-semibold text-slate-900">
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-slate-900">
                     {active.otherUser?.fullName || 'User'}
                   </p>
                   <p className="text-xs text-slate-500">
@@ -763,11 +813,13 @@ function ChatPage() {
                 </div>
               </header>
 
-              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 py-3">
                 {messagesStatus === 'loading' && messages.length === 0 ? (
-                  <p className="text-sm text-slate-500">Loading messages…</p>
+                  <RowSkeleton label="Loading messages…" />
                 ) : null}
-                {messages.map((m) => {
+                {messages.map((m, index) => {
+                  const day = dayLabel(m.createdAt);
+                  const newDay = day && day !== dayLabel(messages[index - 1]?.createdAt);
                   const mine = m.senderId === user?.id;
                   const hasText = Boolean((m.content || '').trim());
                   const canDelete =
@@ -779,10 +831,13 @@ function ChatPage() {
                   const canEdit = canDelete && !m.callLog && hasText;
                   const canChange = canDelete;
                   return (
-                    <div
-                      key={m.id}
-                      className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
-                    >
+                    <Fragment key={m.id}>
+                    {newDay ? (
+                      <p className="py-2 text-center text-[11px] font-medium text-slate-500">
+                        <span className="rounded-full bg-slate-100 px-3 py-1">{day}</span>
+                      </p>
+                    ) : null}
+                    <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                       <div
                         className={`relative max-w-[75%] rounded-2xl px-3 py-2 text-sm ${
                           canChange ? 'pr-8' : ''
@@ -920,10 +975,24 @@ function ChatPage() {
                         </p>
                       </div>
                     </div>
+                    </Fragment>
                   );
                 })}
                 <div ref={bottomRef} />
               </div>
+
+              {typing?.userId && typing.userId !== user?.id ? (
+                <div className="shrink-0 px-4 pb-2">
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-center gap-1 rounded-2xl bg-slate-100 px-3 py-2.5"
+                  >
+                    <span className="fb-typing-dot" />
+                    <span className="fb-typing-dot" />
+                    <span className="fb-typing-dot" />
+                  </span>
+                </div>
+              ) : null}
 
               <div className="shrink-0 border-t border-slate-100">
                 {attachmentError ? (
@@ -1000,13 +1069,15 @@ function ChatPage() {
                   onSubmit={onSend}
                 >
                   <label
-                    className={`rounded-lg border px-3 py-2 text-xs ${
+                    aria-label="Image"
+                    className={`inline-flex shrink-0 items-center rounded-lg border px-2 py-2 text-xs md:px-3 ${
                       sending || videoChecking || audioChecking || recording
                         ? 'pointer-events-none opacity-40'
                         : 'cursor-pointer'
                     }`}
                   >
-                    Image
+                    <ImageIcon className="h-4 w-4 text-slate-600 md:hidden" aria-hidden="true" />
+                    <span className="hidden md:inline">Image</span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png"
@@ -1016,13 +1087,15 @@ function ChatPage() {
                     />
                   </label>
                   <label
-                    className={`rounded-lg border px-3 py-2 text-xs ${
+                    aria-label="Video"
+                    className={`inline-flex shrink-0 items-center rounded-lg border px-2 py-2 text-xs md:px-3 ${
                       sending || videoChecking || audioChecking || recording
                         ? 'pointer-events-none opacity-40'
                         : 'cursor-pointer'
                     }`}
                   >
-                    Video
+                    <Video className="h-4 w-4 text-slate-600 md:hidden" aria-hidden="true" />
+                    <span className="hidden md:inline">Video</span>
                     <input
                       type="file"
                       accept="video/mp4"
@@ -1053,7 +1126,7 @@ function ChatPage() {
                       <Smile className="h-4 w-4" />
                     </button>
                     {emojiOpen ? (
-                      <div className="absolute bottom-11 left-0 z-10 grid w-56 grid-cols-8 gap-1 rounded-xl bg-white p-2 shadow-lg ring-1 ring-slate-200">
+                      <div className="absolute bottom-11 left-0 z-10 grid w-56 max-md:-left-16 grid-cols-8 gap-1 rounded-xl bg-white p-2 shadow-lg ring-1 ring-slate-200">
                         {EMOJIS.map((emoji) => (
                           <button
                             key={emoji}
@@ -1069,7 +1142,7 @@ function ChatPage() {
                   </div>
                   <input
                     ref={draftRef}
-                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     maxLength={2000}
                     value={draft}
                     onChange={(e) => onDraftChange(e.target.value)}

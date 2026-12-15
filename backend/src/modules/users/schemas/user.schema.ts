@@ -22,6 +22,10 @@ export class User {
   @Prop({ required: false })
   profilePicture?: string;
 
+  /** Wide picture behind the profile header. Optional; without it the app shows its gradient. */
+  @Prop({ required: false })
+  coverPhoto?: string;
+
   @Prop({ required: false, default: '' })
   bio?: string;
 
