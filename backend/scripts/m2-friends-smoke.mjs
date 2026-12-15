@@ -39,6 +39,11 @@ async function registerAndLogin(label) {
     method: 'POST',
     body: { email, password },
   });
+  await req('/users/me/interests', {
+    method: 'PUT',
+    token: login.data.accessToken,
+    body: { interests: ['technology', 'education', 'travel', 'business'] },
+  });
   const me = await req('/users/me', { token: login.data.accessToken });
   return {
     email,

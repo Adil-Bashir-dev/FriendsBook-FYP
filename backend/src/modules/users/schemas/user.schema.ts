@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import { ProfileVisibility } from '../../../common/constants/interest.constants';
 
 export type UserDocument = HydratedDocument<User>;
 
@@ -29,6 +30,20 @@ export class User {
 
   @Prop({ type: [String], default: [] })
   interests!: string[];
+
+  /** Topics chosen at onboarding; drive the feed. Separate from `interests`, which personalises the marketplace. */
+  @Prop({ type: [String], default: [] })
+  feedInterests!: string[];
+
+  @Prop({ required: true, default: false })
+  onboardingCompleted!: boolean;
+
+  /**
+   * The only privacy setting: governs the whole profile and everything it publishes.
+   * Deliberately no default; read it through isPublicProfile().
+   */
+  @Prop({ type: String, enum: ProfileVisibility, required: false })
+  profileVisibility?: ProfileVisibility;
 
   @Prop({ required: true, default: 'user' })
   role!: string;

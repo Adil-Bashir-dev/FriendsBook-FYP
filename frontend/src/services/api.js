@@ -56,6 +56,10 @@ export const authApi = {
   logout: (accessToken) =>
     request('/auth/logout', { method: 'POST', accessToken }),
   me: (accessToken) => request('/users/me', { accessToken }),
+  saveInterests: (interests, accessToken) =>
+    request('/users/me/interests', { method: 'PUT', body: { interests }, accessToken }),
+  setVisibility: (visibility, accessToken) =>
+    request('/users/me/visibility', { method: 'PATCH', body: { visibility }, accessToken }),
   changePassword: (body, accessToken) =>
     request('/users/me/password', { method: 'PATCH', body, accessToken }),
   uploadAvatar: async (file, accessToken) => {
@@ -90,7 +94,8 @@ export const notificationsApi = {
 };
 
 export const feedApi = {
-  getFeed: (accessToken) => request('/feed', { accessToken }),
+  getFeed: (accessToken, cursor) =>
+    request(`/feed${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { accessToken }),
   createPost: async ({ content, files, backgroundColor }, accessToken) => {
     const form = new FormData();
     form.append('content', content || '');
@@ -179,6 +184,8 @@ export const feedApi = {
       accessToken,
     }),
   listReels: (accessToken) => request('/reels', { accessToken }),
+  listAuthorReels: (userId, accessToken) =>
+    request(`/reels/author/${userId}`, { accessToken }),
   sharePost: (postId, accessToken) =>
     request(`/posts/${postId}/share`, { method: 'POST', accessToken }),
   getPost: (postId, accessToken) => request(`/posts/${postId}`, { accessToken }),

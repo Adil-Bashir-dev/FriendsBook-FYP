@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useSelector } from 'react-redux';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 
 const UNSEEN_COLOR = 'var(--fb-accent)';
@@ -223,11 +224,9 @@ function StoriesBar({
       >
         <span className="relative shrink-0">
           <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold text-slate-700">
-            {user?.profilePicture ? (
-              <img src={user.profilePicture} alt="" className="h-full w-full object-cover" />
-            ) : (
-              nameInitials(user?.fullName) || '+'
-            )}
+            <ProfileImage src={user?.profilePicture} className="h-full w-full object-cover">
+              {nameInitials(user?.fullName) || '+'}
+            </ProfileImage>
           </span>
           <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-white ring-2 ring-[var(--fb-elevated)]">
             <Plus className="h-3 w-3" />

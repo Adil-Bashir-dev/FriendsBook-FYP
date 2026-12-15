@@ -10,6 +10,8 @@ import {
   POST_TEXT_MAX_LENGTH,
   VIDEO_MAX_DURATION_SECONDS,
 } from '../../common/constants/content.constants';
+import { CategoryStatus } from '../../common/constants/interest.constants';
+import { CategorizationService } from '../categorization/categorization.service';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -32,6 +34,7 @@ export class ReelsService {
     private readonly moderationService: ModerationService,
     private readonly mediaService: MediaService,
     private readonly notificationsGateway: NotificationsGateway,
+    private readonly categorizationService: CategorizationService,
   ) {}
 
   async createReel(
@@ -158,6 +161,8 @@ export class ReelsService {
       isDeleted: false,
       status: ReelStatus.PUBLISHED,
     });
+    // Topic detection runs in the background and never delays or blocks the upload.
+    this.categorizationService.kick();
 
     return {
       message: 'Reel published.',
@@ -170,8 +175,11 @@ export class ReelsService {
   }
 
   async getFeedReels(viewerId: string, limit = 20, skip = 0) {
-    const authorIds = await this.friendsService.getFeedAuthorIds(viewerId);
-    const objectIds = authorIds.map((id) => new Types.ObjectId(id));
+    const authorIds = await this.friendsService.getViewableProfileIds(
+      viewerId,
+      await this.friendsService.getFeedAuthorIds(viewerId),
+    );
+    const objectIds = [...authorIds].map((id) => new Types.ObjectId(id));
     const safeLimit = Math.min(Math.max(limit, 1), 50);
     const safeSkip = Math.max(skip, 0);
 
@@ -190,6 +198,26 @@ export class ReelsService {
       reels: await Promise.all(reels.map((r) => this.toReelDto(r, viewerId))),
       limit: safeLimit,
       skip: safeSkip,
+    };
+  }
+
+  async listAuthorReels(viewerId: string, authorId: string) {
+    await this.friendsService.assertCanViewProfile(
+      viewerId,
+      authorId,
+      'You cannot view these reels.',
+    );
+    const reels = await this.reelModel
+      .find({
+        authorId: new Types.ObjectId(authorId),
+        isDeleted: false,
+        status: ReelStatus.PUBLISHED,
+      })
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .exec();
+    return {
+      reels: await Promise.all(reels.map((r) => this.toReelDto(r, viewerId))),
     };
   }
 
@@ -372,10 +400,11 @@ export class ReelsService {
   }
 
   private async assertCanViewReel(viewerId: string, reel: ReelDocument) {
-    const authors = await this.friendsService.getFeedAuthorIds(viewerId);
-    if (!authors.includes(reel.authorId.toString())) {
-      throw new ForbiddenException('You cannot view this reel.');
-    }
+    await this.friendsService.assertCanViewProfile(
+      viewerId,
+      reel.authorId.toString(),
+      'You cannot view this reel.',
+    );
   }
 
   private emitEngagement(
@@ -428,7 +457,7 @@ export class ReelsService {
     return reel;
   }
 
-  private async toReelDto(reel: ReelDocument, viewerId?: string) {
+  async toReelDto(reel: ReelDocument, viewerId?: string) {
     const author = await this.usersService.findById(reel.authorId.toString());
     const likes = reel.likes.map((id) => id.toString());
     const shareCount = await this.shareModel.countDocuments({ reelId: reel._id }).exec();
@@ -455,6 +484,8 @@ export class ReelsService {
       viewerHasLiked: viewerId ? likes.includes(viewerId) : false,
       viewerHasShared,
       status: reel.status,
+      category: reel.category ?? null,
+      categoryStatus: reel.categoryStatus ?? CategoryStatus.PENDING,
       createdAt: reel.createdAt,
       updatedAt: reel.updatedAt,
     };

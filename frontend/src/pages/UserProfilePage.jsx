@@ -3,6 +3,7 @@ import {
   Image as ImageIcon,
   KeyRound,
   LayoutGrid,
+  Lock,
   Type,
   UserCheck,
   UserPlus,
@@ -16,6 +17,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import AppShell from '../components/layout/AppShell';
 import PostCard from '../components/posts/PostCard';
 import ReelCard from '../components/posts/ReelCard';
+import VisibilityControl from '../components/profile/VisibilityControl';
 import { authUserUpdated } from '../features/auth/authSlice';
 import { chatUserUpdated } from '../features/chat/chatSlice';
 import { syncCallPeer } from '../features/calls/callSession';
@@ -28,6 +30,7 @@ import {
   loadAuthorPosts,
   sharePost,
 } from '../features/feed/feedSlice';
+import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import { feedApi } from '../services/api';
 import {
@@ -54,7 +57,8 @@ function UserProfilePage() {
   const { hash } = useLocation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { accessToken } = useSelector((state) => state.auth);
+  const { accessToken, user: ownUser } = useSelector((state) => state.auth);
+  const signedIn = Boolean(accessToken);
   const {
     selectedProfile,
     followers,
@@ -90,23 +94,31 @@ function UserProfilePage() {
   const [confirm, setConfirm] = useState(null);
   const avatarInputRef = useRef(null);
 
+  // False until the server has said that this viewer may see the profile.
+  const canView =
+    selectedProfile?.user?.id === id && selectedProfile.restricted !== true;
+
   useEffect(() => {
-    if (!accessToken) {
+    if (!signedIn) {
       navigate('/login');
       return;
     }
     dispatch(clearFriendsMessages());
     dispatch(loadUserProfile(id));
-    dispatch(loadFollowers(id));
-    dispatch(loadFollowing(id));
-    dispatch(loadProfileFriends(id));
-    dispatch(loadAuthorPosts(id));
     setListTab(null);
     setPasswordOpen(false);
     setPostFilter('all');
     setAuthorReels([]);
     setReelsStatus('idle');
-  }, [accessToken, dispatch, id, navigate]);
+  }, [signedIn, dispatch, id, navigate]);
+
+  useEffect(() => {
+    if (!signedIn || !canView) return;
+    dispatch(loadFollowers(id));
+    dispatch(loadFollowing(id));
+    dispatch(loadProfileFriends(id));
+    dispatch(loadAuthorPosts(id));
+  }, [signedIn, canView, dispatch, id]);
 
   useEffect(() => {
     if (hash !== '#posts') return undefined;
@@ -123,16 +135,14 @@ function UserProfilePage() {
   }, [info, dispatch]);
 
   useEffect(() => {
-    if (postFilter !== 'reels' || !accessToken || !id) return undefined;
+    if (postFilter !== 'reels' || !accessToken || !canView) return undefined;
     let cancelled = false;
     setReelsStatus('loading');
     feedApi
-      .listReels(accessToken)
+      .listAuthorReels(id, accessToken)
       .then((data) => {
         if (cancelled) return;
-        setAuthorReels(
-          (data.reels || []).filter((reel) => reel.authorId === id),
-        );
+        setAuthorReels(data.reels || []);
         setReelsStatus('ready');
       })
       .catch(() => {
@@ -141,11 +151,11 @@ function UserProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [postFilter, accessToken, id]);
+  }, [postFilter, accessToken, id, canView]);
 
   if (!accessToken) return null;
 
-  if (!selectedProfile?.user) {
+  if (selectedProfile?.user?.id !== id) {
     return (
       <AppShell title="Profile">
         <p className="text-center text-slate-600">Loading profile…</p>
@@ -154,8 +164,10 @@ function UserProfilePage() {
   }
 
   const { user, relationship } = selectedProfile;
-  const refresh = () => {
-    dispatch(loadUserProfile(id));
+  const restricted = selectedProfile.restricted === true;
+  const refresh = async () => {
+    const result = await dispatch(loadUserProfile(id));
+    if (!loadUserProfile.fulfilled.match(result) || result.payload.restricted) return;
     dispatch(loadFollowers(id));
     dispatch(loadFollowing(id));
     dispatch(loadProfileFriends(id));
@@ -233,7 +245,13 @@ function UserProfilePage() {
       <Alert type="error" message={error} />
       <Alert type="success" message={info} />
 
-      <section className="rounded-2xl bg-white/90 p-6 ring-1 ring-slate-200">
+      <section className="relative rounded-2xl bg-white/90 p-6 ring-1 ring-slate-200">
+        {relationship.isSelf ? (
+          <VisibilityControl
+            value={ownUser?.profileVisibility === 'public' ? 'public' : 'private'}
+            onChanged={applyUser}
+          />
+        ) : null}
         <div className="flex flex-col items-center">
           {relationship.isSelf ? (
             <button
@@ -242,28 +260,24 @@ function UserProfilePage() {
               aria-label="Change profile picture"
               onClick={() => avatarInputRef.current?.click()}
             >
-              {user.profilePicture ? (
-                <img
-                  src={user.profilePicture}
-                  alt=""
-                  className="h-40 w-40 rounded-full object-cover"
-                />
-              ) : (
+              <ProfileImage
+                src={user.profilePicture}
+                className="h-40 w-40 rounded-full object-cover"
+              >
                 <span className="inline-flex h-40 w-40 items-center justify-center rounded-full bg-slate-200 text-4xl font-semibold text-slate-700">
                   {nameInitials(user.fullName)}
                 </span>
-              )}
+              </ProfileImage>
             </button>
-          ) : user.profilePicture ? (
-            <img
-              src={user.profilePicture}
-              alt=""
-              className="h-40 w-40 rounded-full object-cover"
-            />
           ) : (
-            <span className="inline-flex h-40 w-40 items-center justify-center rounded-full bg-slate-200 text-4xl font-semibold text-slate-700">
-              {nameInitials(user.fullName)}
-            </span>
+            <ProfileImage
+              src={user.profilePicture}
+              className="h-40 w-40 rounded-full object-cover"
+            >
+              <span className="inline-flex h-40 w-40 items-center justify-center rounded-full bg-slate-200 text-4xl font-semibold text-slate-700">
+                {nameInitials(user.fullName)}
+              </span>
+            </ProfileImage>
           )}
           <input
             ref={avatarInputRef}
@@ -278,6 +292,7 @@ function UserProfilePage() {
         {avatarError ? <p className="mt-2 text-sm text-rose-600">{avatarError}</p> : null}
         {user.bio ? <p className="mt-3 text-slate-700">{user.bio}</p> : null}
 
+        {restricted ? null : (
         <div className="mt-4 grid grid-cols-3 gap-2">
           {[
             { key: 'friends', count: friendCount, label: 'Friends', Icon: Users, tone: 'text-indigo-600' },
@@ -304,6 +319,7 @@ function UserProfilePage() {
             );
           })}
         </div>
+        )}
 
         {!relationship.isSelf ? (
           <div className="mt-5 flex flex-wrap gap-2">
@@ -389,7 +405,7 @@ function UserProfilePage() {
               >
                 Unfollow
               </button>
-            ) : (
+            ) : restricted ? null : (
               <button
                 type="button"
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"
@@ -480,7 +496,17 @@ function UserProfilePage() {
         )}
       </section>
 
-      {listTab ? (
+      {restricted ? (
+        <section className="rounded-2xl bg-white/90 p-8 text-center ring-1 ring-slate-200">
+          <Lock className="mx-auto h-8 w-8 text-slate-600" aria-hidden="true" />
+          <h3 className="mt-3 text-lg font-semibold text-slate-900">This profile is private</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Only accepted friends and followers can see this profile and its posts.
+          </p>
+        </section>
+      ) : null}
+
+      {listTab && !restricted ? (
         <section className="rounded-2xl bg-white/90 p-5 ring-1 ring-slate-200">
           <h3 className="mb-3 text-lg font-semibold text-slate-900">
             {listTab === 'friends' ? 'Friends' : listTab === 'followers' ? 'Followers' : 'Following'}
@@ -505,17 +531,14 @@ function UserProfilePage() {
                   className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 transition hover:bg-slate-100 hover:shadow-md"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    {person.profilePicture ? (
-                      <img
-                        src={person.profilePicture}
-                        alt=""
-                        className="h-9 w-9 shrink-0 rounded-full object-cover"
-                      />
-                    ) : (
+                    <ProfileImage
+                      src={person.profilePicture}
+                      className="h-9 w-9 shrink-0 rounded-full object-cover"
+                    >
                       <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
                         {nameInitials(person.fullName)}
                       </span>
-                    )}
+                    </ProfileImage>
                     <div className="min-w-0">
                       <p className="font-medium text-slate-900">{person.fullName}</p>
                       <p className="text-xs text-slate-500">{person.email}</p>
@@ -581,6 +604,7 @@ function UserProfilePage() {
         </section>
       ) : null}
 
+      {restricted ? null : (
       <section id="posts" className="space-y-4">
         <h3 className="text-lg font-semibold text-slate-900">Posts</h3>
         <div className="grid grid-cols-4 gap-2">
@@ -688,6 +712,7 @@ function UserProfilePage() {
             ))
           : null}
       </section>
+      )}
       <ConfirmDialog
         message={confirm?.message}
         onCancel={() => setConfirm(null)}

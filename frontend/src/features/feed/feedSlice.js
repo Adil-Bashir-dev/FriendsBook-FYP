@@ -1,10 +1,17 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import { feedApi } from '../../services/api';
+import { withFreshToken } from '../marketplace/freshToken';
 import { withUpdatedUser } from '../../utils/patchUser';
 
 const initialState = {
   items: [],
   status: 'idle',
+  nextCursor: null,
+  /** Only the server decides this: nothing is left to recommend. */
+  exhausted: false,
+  moreStatus: 'idle',
+  /** A post opened from a notification that is not in the loaded feed. */
+  openedPost: null,
   error: null,
   info: null,
   commentsByPost: {},
@@ -20,7 +27,45 @@ const initialState = {
   profileStatus: 'idle',
 };
 
+function postOf(item) {
+  if (item.itemType === 'share') return item.share?.post;
+  return item.itemType === 'post' ? item.post : null;
+}
+
+/** A shared post counts as that post, so it never appears next to its original. */
+function itemKey(item) {
+  if (item.itemType === 'reel') return `reel-${item.reel?.id}`;
+  return `post-${postOf(item)?.id}`;
+}
+
+function appendItems(current, incoming) {
+  const seen = new Set(current.map(itemKey));
+  return [
+    ...current,
+    ...incoming.filter((item) => {
+      const key = itemKey(item);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+  ];
+}
+
+/** Marks the post as shared where it already is, or puts it on top. */
+function showShare(state, share) {
+  if (!share.post) return;
+  let found = false;
+  state.items = state.items.map((item) => {
+    const post = postOf(item);
+    if (post?.id !== share.post.id) return item;
+    found = true;
+    return { ...item, itemType: 'share', share: { ...share, post } };
+  });
+  if (!found) state.items = [{ itemType: 'share', share }, ...state.items];
+}
+
 function patchStoredPost(state, postId, updater) {
+  if (state.openedPost?.id === postId) state.openedPost = updater(state.openedPost);
   state.items = state.items.map((item) => {
     if (item.itemType === 'post' && item.post?.id === postId) {
       return { ...item, post: updater(item.post) };
@@ -39,6 +84,7 @@ function patchStoredPost(state, postId, updater) {
 }
 
 function removeStoredPost(state, postId) {
+  if (state.openedPost?.id === postId) state.openedPost = null;
   state.items = state.items.filter((item) => {
     if (item.itemType === 'post' && item.post?.id === postId) return false;
     if (item.itemType === 'share' && item.share?.post?.id === postId) return false;
@@ -53,12 +99,36 @@ function getToken(getState) {
 
 export const loadFeed = createAsyncThunk(
   'feed/load',
-  async (_, { getState, rejectWithValue }) => {
+  async (_, { getState, dispatch, rejectWithValue }) => {
     try {
-      return await feedApi.getFeed(getToken(getState));
+      return await withFreshToken((token) => feedApi.getFeed(token), {
+        ...getState().auth,
+        dispatch,
+      });
     } catch (error) {
       return rejectWithValue(error.message);
     }
+  },
+);
+
+/** The next page. The cursor is the argument so that an outdated answer can be recognised. */
+export const loadMoreFeed = createAsyncThunk(
+  'feed/loadMore',
+  async (cursor, { getState, dispatch, rejectWithValue }) => {
+    try {
+      return await withFreshToken((token) => feedApi.getFeed(token, cursor), {
+        ...getState().auth,
+        dispatch,
+      });
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+  {
+    condition: (cursor, { getState }) => {
+      const { nextCursor, moreStatus, status } = getState().feed;
+      return Boolean(cursor) && cursor === nextCursor && moreStatus !== 'loading' && status !== 'loading';
+    },
   },
 );
 
@@ -367,23 +437,13 @@ const feedSlice = createSlice({
       const payload = action.payload;
       if (!payload) return;
       if (payload.itemType === 'post' && payload.post) {
-        const exists = state.items.some(
-          (i) => i.itemType === 'post' && i.post?.id === payload.post.id,
-        );
+        const exists = state.items.some((i) => postOf(i)?.id === payload.post.id);
         if (!exists) {
           state.items = [{ itemType: 'post', post: payload.post }, ...state.items];
         }
       }
       if (payload.itemType === 'share' && payload.share) {
-        const exists = state.items.some(
-          (i) => i.itemType === 'share' && i.share?.id === payload.share.id,
-        );
-        if (!exists) {
-          state.items = [
-            { itemType: 'share', share: payload.share },
-            ...state.items,
-          ];
-        }
+        showShare(state, payload.share);
         const original = payload.share.post;
         if (original) {
           patchStoredPost(state, original.id, (post) => ({
@@ -407,6 +467,16 @@ const feedSlice = createSlice({
           state.items = [{ itemType: 'reel', reel: payload.reel }, ...state.items];
         }
       }
+    },
+    /** A profile went private (or its owner's access rules changed): drop what may no longer be seen. */
+    profileVisibilityChanged(state, action) {
+      const { userId, canView } = action.payload || {};
+      if (!userId || canView) return;
+      state.items = state.items.filter(
+        (item) => (postOf(item) || item.reel)?.authorId !== userId,
+      );
+      if (state.openedPost?.authorId === userId) state.openedPost = null;
+      if (state.profileUserId === userId) state.profilePosts = [];
     },
     reactionUpdated(state, action) {
       const payload = action.payload;
@@ -526,10 +596,30 @@ const feedSlice = createSlice({
       .addCase(loadFeed.pending, (state) => {
         state.status = 'loading';
         state.error = null;
+        // Starting over: a page still on its way belongs to the old list.
+        state.nextCursor = null;
+        state.exhausted = false;
+        state.moreStatus = 'idle';
       })
       .addCase(loadFeed.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.items = action.payload.items || [];
+        state.nextCursor = action.payload.nextCursor || null;
+        state.exhausted = action.payload.exhausted === true;
+      })
+      .addCase(loadMoreFeed.pending, (state) => {
+        state.moreStatus = 'loading';
+      })
+      .addCase(loadMoreFeed.fulfilled, (state, action) => {
+        if (state.nextCursor !== action.meta.arg) return;
+        state.moreStatus = 'idle';
+        state.items = appendItems(state.items, action.payload.items || []);
+        state.nextCursor = action.payload.nextCursor || null;
+        state.exhausted = action.payload.exhausted === true;
+      })
+      .addCase(loadMoreFeed.rejected, (state, action) => {
+        if (state.nextCursor !== action.meta.arg) return;
+        state.moreStatus = 'failed';
       })
       .addCase(loadFeed.rejected, (state, action) => {
         state.status = 'failed';
@@ -596,12 +686,7 @@ const feedSlice = createSlice({
         state.info = action.payload.message;
         const share = action.payload.share;
         if (share && !action.payload.duplicate) {
-          const exists = state.items.some(
-            (item) => item.itemType === 'share' && item.share?.id === share.id,
-          );
-          if (!exists) {
-            state.items = [{ itemType: 'share', share }, ...state.items];
-          }
+          showShare(state, share);
         }
         const original = share?.post;
         if (original) patchStoredPost(state, original.id, () => original);
@@ -652,7 +737,7 @@ const feedSlice = createSlice({
           return item;
         });
         if (!exists) {
-          state.items = [{ itemType: 'post', post }, ...state.items];
+          state.openedPost = post;
         }
       })
       .addCase(loadComments.fulfilled, (state, action) => {
@@ -738,6 +823,7 @@ const feedSlice = createSlice({
 export const {
   clearFeedMessages,
   feedItemReceived,
+  profileVisibilityChanged,
   reactionUpdated,
   commentReceived,
   postDeleted,

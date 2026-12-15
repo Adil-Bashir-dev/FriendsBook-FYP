@@ -195,7 +195,7 @@ export class AuthService {
 
     return {
       message: 'Login successful',
-      user: this.usersService.toPublicUser(user),
+      user: this.usersService.toSelfUser(user),
       ...tokens,
     };
   }
@@ -345,7 +345,7 @@ export class AuthService {
     );
 
     return {
-      user: this.usersService.toPublicUser(user),
+      user: this.usersService.toSelfUser(user),
       ...tokens,
     };
   }

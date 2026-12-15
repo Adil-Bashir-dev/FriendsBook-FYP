@@ -113,8 +113,11 @@ export class PostsController {
   }
 
   @Get(':id/comments')
-  listComments(@Param('id') id: string) {
-    return this.postsService.listComments(id);
+  listComments(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    return this.postsService.listComments(req.user.userId, id);
   }
 
   @Post(':id/comments')

@@ -18,7 +18,7 @@ import { ResendOtpDto } from './dto/resend-otp.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { GoogleAuthGuard } from './guards/google-auth.guard';
-import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { AllowBeforeOnboarding, JwtAuthGuard } from './guards/jwt-auth.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -63,6 +63,7 @@ export class AuthController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @AllowBeforeOnboarding()
   @Post('logout')
   logout(@Req() req: Request & { user: { userId: string } }) {
     return this.authService.logout(req.user.userId, req.ip);

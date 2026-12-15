@@ -3,6 +3,7 @@ import { Store } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
+import ProfileImage from '../components/ProfileImage';
 import AppShell from '../components/layout/AppShell';
 import {
   clearMarketplaceMessage,
@@ -583,13 +584,11 @@ function MarketplacePage() {
                   </div>
                 ) : null}
                 <div className="flex items-center gap-3">
-                  {selectedAd.sellerAvatar ? (
-                    <img src={selectedAd.sellerAvatar} alt="" className="h-10 w-10 rounded-full object-cover" />
-                  ) : (
+                  <ProfileImage src={selectedAd.sellerAvatar} className="h-10 w-10 rounded-full object-cover">
                     <div className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold">
                       {(selectedAd.sellerName || 'S').slice(0, 1)}
                     </div>
-                  )}
+                  </ProfileImage>
                   <div>
                     <p className="font-medium text-slate-900">{selectedAd.sellerName}</p>
                     <p className="text-xs text-slate-500">

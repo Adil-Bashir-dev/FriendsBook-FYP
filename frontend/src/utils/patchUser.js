@@ -4,5 +4,6 @@ export function withUpdatedUser(person, user) {
     ...person,
     fullName: user.fullName,
     profilePicture: user.profilePicture ?? null,
+    profileVisibility: user.profileVisibility ?? person.profileVisibility,
   };
 }

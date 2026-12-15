@@ -10,6 +10,7 @@ import {
   viewStory,
 } from '../../features/stories/storiesSlice';
 import ConfirmDialog from '../ConfirmDialog';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
@@ -413,15 +414,12 @@ function StoryViewer() {
                             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5"
                           >
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/15 text-[11px] font-semibold text-white">
-                              {v.user?.profilePicture ? (
-                                <img
-                                  src={v.user.profilePicture}
-                                  alt=""
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                nameInitials(name)
-                              )}
+                              <ProfileImage
+                                src={v.user?.profilePicture}
+                                className="h-full w-full object-cover"
+                              >
+                                {nameInitials(name)}
+                              </ProfileImage>
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-sm font-medium text-white">

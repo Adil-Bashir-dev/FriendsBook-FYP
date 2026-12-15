@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UploadedFile,
@@ -16,14 +17,21 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import {
+  AllowBeforeOnboarding,
+  JwtAuthGuard,
+} from '../auth/guards/jwt-auth.guard';
 import { IMAGE_MAX_BYTES, IMAGE_MIME_TYPES } from '../../common/constants/content.constants';
+import { isPublicProfile } from '../../common/constants/interest.constants';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { SearchUsersDto } from './dto/search-users.dto';
+import { UpdateInterestsDto } from './dto/update-interests.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { UpdateVisibilityDto } from './dto/update-visibility.dto';
+import { UserDocument } from './schemas/user.schema';
 import { UsersService } from './users.service';
 
 @Controller('users')
@@ -37,12 +45,60 @@ export class UsersController {
   ) {}
 
   @Get('me')
+  @AllowBeforeOnboarding()
   async getMe(@Req() req: { user: { userId: string } }) {
     const user = await this.usersService.findById(req.user.userId);
     if (!user) {
       throw new NotFoundException('User not found');
     }
-    return this.usersService.toPublicUser(user);
+    return this.usersService.toSelfUser(user);
+  }
+
+  /** Saves the onboarding interests and unlocks the rest of the API. */
+  @Put('me/interests')
+  @AllowBeforeOnboarding()
+  async updateInterests(
+    @Req() req: { user: { userId: string } },
+    @Body() dto: UpdateInterestsDto,
+  ) {
+    const user = await this.usersService.completeOnboarding(
+      req.user.userId,
+      dto.interests,
+    );
+    return {
+      message: 'Interests saved.',
+      user: this.usersService.toSelfUser(user),
+    };
+  }
+
+  @Patch('me/visibility')
+  async updateVisibility(
+    @Req() req: { user: { userId: string } },
+    @Body() dto: UpdateVisibilityDto,
+  ) {
+    const userId = req.user.userId;
+    const user = await this.usersService.setVisibility(userId, dto.visibility);
+    await this.broadcastUser(user);
+
+    const allowed = await this.friendsService.getContentAudienceIds(userId);
+    allowed.push(userId);
+    const others = this.notificationsGateway
+      .onlineUserIds()
+      .filter((id) => !allowed.includes(id));
+    this.notificationsGateway.emitToUsers(allowed, 'profile:visibility', {
+      userId,
+      canView: true,
+    });
+    this.notificationsGateway.emitToUsers(others, 'profile:visibility', {
+      userId,
+      canView: isPublicProfile(user),
+    });
+    return {
+      message: isPublicProfile(user)
+        ? 'Your profile is now public.'
+        : 'Your profile is now private.',
+      user: this.usersService.toSelfUser(user),
+    };
   }
 
   @Patch('me')
@@ -51,11 +107,10 @@ export class UsersController {
     @Body() dto: UpdateProfileDto,
   ) {
     const user = await this.usersService.updateProfile(req.user.userId, dto);
-    const publicUser = this.usersService.toPublicUser(user);
-    await this.broadcastUser(publicUser);
+    await this.broadcastUser(user);
     return {
       message: 'Profile updated.',
-      user: publicUser,
+      user: this.usersService.toSelfUser(user),
     };
   }
 
@@ -103,9 +158,11 @@ export class UsersController {
     if (current?.profilePicture && current.profilePicture !== stored.url) {
       await this.mediaService.deleteStoredUpload(current.profilePicture);
     }
-    const publicUser = this.usersService.toPublicUser(user);
-    await this.broadcastUser(publicUser);
-    return { message: 'Profile picture updated.', user: publicUser };
+    await this.broadcastUser(user);
+    return {
+      message: 'Profile picture updated.',
+      user: this.usersService.toSelfUser(user),
+    };
   }
 
   @Get('search')
@@ -120,23 +177,35 @@ export class UsersController {
       Number.isFinite(limit) ? limit : 20,
     );
     return {
-      users: users.map((u) => this.usersService.toPublicUser(u)),
+      users: await this.friendsService.presentUsers(req.user.userId, users),
     };
   }
 
   @Get(':id/friends')
-  listUserFriends(@Param('id') id: string) {
-    return this.friendsService.listFriends(id);
+  async listUserFriends(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    await this.friendsService.assertCanViewProfile(req.user.userId, id);
+    return this.friendsService.listFriends(id, req.user.userId);
   }
 
   @Get(':id/followers')
-  listFollowers(@Param('id') id: string) {
-    return this.friendsService.listFollowers(id);
+  async listFollowers(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    await this.friendsService.assertCanViewProfile(req.user.userId, id);
+    return this.friendsService.listFollowers(id, req.user.userId);
   }
 
   @Get(':id/following')
-  listFollowing(@Param('id') id: string) {
-    return this.friendsService.listFollowing(id);
+  async listFollowing(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+  ) {
+    await this.friendsService.assertCanViewProfile(req.user.userId, id);
+    return this.friendsService.listFollowing(id, req.user.userId);
   }
 
   @Post(':id/follow')
@@ -170,21 +239,33 @@ export class UsersController {
       id,
     );
 
+    const canView = await this.friendsService.canViewProfile(
+      req.user.userId,
+      id,
+    );
+
+    // A private profile can still be found and sent a friend request, but shows nothing more.
     return {
-      user: this.usersService.toPublicUser(user),
+      user: this.usersService.toPublicUser(user, canView),
       relationship,
+      restricted: !canView,
     };
   }
 
-  private async broadcastUser(user: { id: string }) {
+  private async broadcastUser(account: UserDocument) {
+    const user = this.usersService.toPublicUser(account, true);
     const [friends, followers, following] = await Promise.all([
       this.friendsService.getFriendIds(user.id),
       this.friendsService.getFollowerIds(user.id),
       this.friendsService.getFollowingIds(user.id),
     ]);
-    const audience = [
-      ...new Set([user.id, ...friends, ...followers, ...following]),
-    ];
-    this.notificationsGateway.emitToUsers(audience, 'user:updated', { user });
+    const allowed = [...new Set([user.id, ...friends, ...followers])];
+    this.notificationsGateway.emitToUsers(allowed, 'user:updated', { user });
+    // People this user follows may not be allowed to see a private profile's details.
+    this.notificationsGateway.emitToUsers(
+      following.filter((id) => !allowed.includes(id)),
+      'user:updated',
+      { user: this.usersService.toPublicUser(account) },
+    );
   }
 }

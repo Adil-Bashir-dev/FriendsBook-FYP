@@ -37,7 +37,7 @@ Comments such as `D5=C`, `FR-PC-2`, `UC-7` or `M4` refer to design decisions, SR
 
 ## Backend architecture
 
-**Auth.** There is no global guard; each controller opts in with `@UseGuards(JwtAuthGuard)`. `req.user` is `{ userId, email, role }`. The global `ValidationPipe` uses `forbidNonWhitelisted`, so a field missing from a DTO causes a 400.
+**Auth.** There is no global guard; each controller opts in with `@UseGuards(JwtAuthGuard)`. The guard also answers 403 `ONBOARDING_REQUIRED` until the user has chosen their interests, except on routes marked `@AllowBeforeOnboarding()`; sockets are refused too. `req.user` is `{ userId, email, role }`. The global `ValidationPipe` uses `forbidNonWhitelisted`, so a field missing from a DTO causes a 400.
 
 **Realtime.** There is one Socket.io server. `NotificationsGateway` owns it: it authenticates the JWT handshake, tracks presence, and joins each socket to a `user:<id>` room. Other services inject it and call `emitToUsers(userIds, event, payload)`. `ChatGateway` shares the same server and only adds the incoming `chat:*` and `call:*` handlers; those return `{ ok, error }` acks rather than throwing. Presence, calls (`CallService`) and marketplace rate limits live in process memory, so the API assumes a single instance.
 
@@ -45,11 +45,17 @@ Adding a server event takes three edits: emit it in the backend, register it in 
 
 **Social graph.** `FriendsService` decides who may see or do what: `areFriends` gates calls, `getContentAudienceIds` picks who gets feed events, and `getFriendIds` drives presence and story access. Changes there affect most features. Friends, Users and Notifications depend on each other in a cycle, hence the `forwardRef()` calls.
 
+**Profile privacy.** `user.profileVisibility` is the only privacy setting and covers the profile and everything posted on it. Every read of someone's profile, posts, reels or media must go through `FriendsService` (`assertCanViewProfile`, `getViewableProfileIds`, `presentUsers`, `filterViewers`): public means any signed-in user, private means owner, friends and followers. Accounts older than the setting have no value and count as private, so use `isPublicProfile()` rather than comparing the field. Following is instant, so a private profile can only be followed by friends. Stories stay friends-only regardless.
+
+**Home feed.** `RecommendationService` serves `GET /feed`: stage 1 is content in the viewer's `feedInterests`, stage 2 everything else, then `exhausted: true`. The cursor carries the stage, start time and interests of the run, which keeps the two stages from overlapping; access is rechecked on every page. `feedInterests` is separate from `interests`, which personalises the marketplace.
+
+**Categorization.** `CategorizationService` gives each published post and reel one topic through an OpenAI-compatible chat API (`AI_CATEGORY_*`, falling back to `OPENAI_API_KEY`), in the background and separately from moderation. The queue is the documents' own `categoryStatus` and `categoryNextAttemptAt`. Uncategorized content is never recommended to strangers, only shown to the author's friends and followers in stage 2. Category ids live in `interest.constants.ts` and are repeated in `frontend/src/constants/interests.js`.
+
 **Moderation.** Posts, comments, reels, stories, and chat text and images go through `ModerationService.evaluateForPublish()` first (chat video/audio and marketplace listings do not). It returns `PUBLISH`, `REJECT` or `HOLD_PENDING`; callers must handle all three. Low confidence counts as a reject, and a provider timeout or outage gives `HOLD_PENDING`. Video is rejected unless the provider is `mock` or `AI_MODERATION_VIDEO_ENABLED=true`.
 
 **Providers.** Moderation and marketplace each choose a mock or external provider through a DI token and env var. Mock is the default, and choosing external can silently fall back to mock: moderation when its URL or key is missing, marketplace always, since its external provider is a stub.
 
-**Media.** `MediaService` stores uploads on local disk and saves absolute URLs built from `MEDIA_PUBLIC_BASE_URL`. Files under `/uploads` are public, except story media: middleware in `main.ts` (`StoryMediaAccess`) limits those to the author and their friends, with the token in the Authorization header or `?access_token=`. `main.ts` always serves `<cwd>/uploads`, so setting `MEDIA_UPLOAD_DIR` elsewhere breaks media URLs. Size, duration and MIME limits are in `common/constants/content.constants.ts`.
+**Media.** `MediaService` stores uploads on local disk and saves absolute URLs built from `MEDIA_PUBLIC_BASE_URL`. Files under `/uploads` are public, with two exceptions enforced by middleware in `main.ts`: story media (`StoryMediaAccess`, author and friends) and the posts and reels of private profiles (`ProfileMediaAccess`). Both take the token from the Authorization header or `?access_token=` (`utils/mediaSrc.js` adds it in the frontend). `main.ts` always serves `<cwd>/uploads`, so setting `MEDIA_UPLOAD_DIR` elsewhere breaks media URLs. Size, duration and MIME limits are in `common/constants/content.constants.ts`.
 
 **Deletion.** Posts, reels and comments are soft-deleted with `isDeleted`, so queries must filter on it. `ContentPurgeService` permanently deletes them after 30 days, running at startup and then daily.
 
@@ -60,7 +66,7 @@ Adding a server event takes three edits: emit it in the backend, register it in 
 ## Frontend architecture
 
 - `services/api.js` holds every REST call as per-domain objects (`authApi`, `chatApi`, ...). Thunks pass in `getState().auth.accessToken`. JSON calls use `request()`; multipart uploads call `fetch` directly and repeat the error handling.
-- Sessions are kept in `localStorage` (`fb_access_token`, `fb_refresh_token`, `fb_user`). There is no general refresh on 401: access tokens last 15 minutes by default, and only `pages/marketplace/AccountPanels.jsx` refreshes.
-- There is no route guard. Each private page redirects to `/login` itself and wraps its content in `AppShell`, which also owns the socket connection, every socket-to-Redux dispatch, the call overlay and logout cleanup.
+- Sessions are kept in `localStorage` (`fb_access_token`, `fb_refresh_token`, `fb_user`). There is no general refresh on 401: access tokens last 15 minutes by default, and only calls wrapped in `withFreshToken` (marketplace account panels, feed, onboarding, visibility) refresh.
+- The only route guard is `RequireOnboarding` in `App.jsx`, which sends accounts without interests to `/onboarding`. Each private page redirects to `/login` itself and wraps its content in `AppShell`, which also owns the socket connection, every socket-to-Redux dispatch, the call overlay and logout cleanup.
 - WebRTC call state is in `features/calls/callSession.js`, a module-level store with `subscribeCall`, not Redux.
 - Theming: `index.css` defines `--fb-*` variables per `data-theme` and globally overrides stock Tailwind colour classes (`.bg-white`, `.text-slate-700`, ...) to use them. A colour class without an override there won't adapt to dark mode.

@@ -45,6 +45,14 @@ async function registerAndLogin(label) {
     json: true,
     body: JSON.stringify({ email, password }),
   });
+  await req('/users/me/interests', {
+    method: 'PUT',
+    json: true,
+    token: login.data.accessToken,
+    body: JSON.stringify({
+      interests: ['technology', 'education', 'travel', 'business'],
+    }),
+  });
   const me = await req('/users/me', { token: login.data.accessToken });
   return { token: login.data.accessToken, id: me.data.id };
 }

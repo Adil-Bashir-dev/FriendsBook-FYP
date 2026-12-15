@@ -3,6 +3,7 @@ import { MessageCircle, Mic, MoreVertical, Pencil, Phone, Smile, Trash2 } from '
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
+import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import AppShell from '../components/layout/AppShell';
 import {
@@ -112,11 +113,9 @@ function PersonAvatar({ user, online }) {
         online ? 'ring-2 ring-emerald-500' : ''
       }`}
     >
-      {user?.profilePicture ? (
-        <img src={user.profilePicture} alt="" className="h-full w-full object-cover" />
-      ) : (
-        nameInitials(name)
-      )}
+      <ProfileImage src={user?.profilePicture} className="h-full w-full object-cover">
+        {nameInitials(name)}
+      </ProfileImage>
     </span>
   );
 }

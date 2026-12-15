@@ -40,6 +40,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       userId: user._id.toString(),
       email: user.email,
       role: user.role,
+      onboardingCompleted: Boolean(user.onboardingCompleted),
     };
   }
 }

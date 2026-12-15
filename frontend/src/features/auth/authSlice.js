@@ -139,6 +139,12 @@ const authSlice = createSlice({
       state.user = { ...state.user, ...next };
       localStorage.setItem('fb_user', JSON.stringify(state.user));
     },
+    /** The signed-in user's own account, as just returned by the server. */
+    currentUserLoaded(state, action) {
+      if (!state.accessToken || !action.payload?.id) return;
+      state.user = action.payload;
+      localStorage.setItem('fb_user', JSON.stringify(state.user));
+    },
     tokensRefreshed(state, action) {
       state.accessToken = action.payload.accessToken;
       state.refreshToken = action.payload.refreshToken;
@@ -232,6 +238,7 @@ const authSlice = createSlice({
 
 export const {
   clearAuthMessages,
+  currentUserLoaded,
   setPendingEmail,
   setSessionFromGoogle,
   tokensRefreshed,

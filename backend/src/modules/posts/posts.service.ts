@@ -13,6 +13,8 @@ import {
   POST_VIDEO_MAX_DURATION_SECONDS,
   STORY_TEXT_BACKGROUND_COLORS,
 } from '../../common/constants/content.constants';
+import { CategoryStatus } from '../../common/constants/interest.constants';
+import { CategorizationService } from '../categorization/categorization.service';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -43,6 +45,7 @@ export class PostsService {
     private readonly moderationService: ModerationService,
     private readonly notificationsService: NotificationsService,
     private readonly notificationsGateway: NotificationsGateway,
+    private readonly categorizationService: CategorizationService,
   ) {}
 
   async createPost(
@@ -219,6 +222,9 @@ export class PostsService {
       created._id.toString(),
     );
 
+    // Topic detection runs in the background and never delays or blocks the upload.
+    this.categorizationService.kick();
+
     const dto = await this.toPostDto(created, authorId);
     const audience = await this.friendsService.getContentAudienceIds(authorId);
     audience.push(authorId);
@@ -271,6 +277,7 @@ export class PostsService {
 
   async likePost(userId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(userId, post);
     if (post.authorId.toString() === userId) {
       throw new BadRequestException('You cannot like your own post.');
     }
@@ -311,6 +318,7 @@ export class PostsService {
 
   async dislikePost(userId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(userId, post);
     const uid = new Types.ObjectId(userId);
     const disliked = post.dislikes.some((id) => id.equals(uid));
     post.likes = post.likes.filter((id) => !id.equals(uid));
@@ -338,8 +346,9 @@ export class PostsService {
     };
   }
 
-  async listComments(postId: string) {
-    await this.getPublishedPostOrThrow(postId);
+  async listComments(viewerId: string, postId: string) {
+    const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(viewerId, post);
     const comments = await this.commentModel
       .find({
         postId: new Types.ObjectId(postId),
@@ -370,6 +379,7 @@ export class PostsService {
 
   async addComment(userId: string, postId: string, content: string) {
     const post = await this.getPublishedPostOrThrow(postId);
+    await this.assertCanViewPost(userId, post);
     if (post.authorId.toString() === userId) {
       throw new BadRequestException('You cannot comment on your own post.');
     }
@@ -485,10 +495,11 @@ export class PostsService {
     if (post.authorId.toString() === userId) {
       throw new BadRequestException('You cannot share your own post.');
     }
-    const visibleAuthors = await this.friendsService.getFeedAuthorIds(userId);
-    if (!visibleAuthors.includes(post.authorId.toString())) {
-      throw new ForbiddenException('You cannot share this post.');
-    }
+    await this.friendsService.assertCanViewProfile(
+      userId,
+      post.authorId.toString(),
+      'You cannot share this post.',
+    );
 
     let share;
     try {
@@ -515,8 +526,11 @@ export class PostsService {
 
     await this.notifyPostOwner(post, userId, NotificationType.SHARE, 'shared');
     const shareDto = await this.toShareDto(share, userId);
-    const audience = await this.friendsService.getContentAudienceIds(userId);
-    audience.push(userId);
+    // Sharing never widens who may see a private profile's post.
+    const audience = await this.friendsService.filterViewers(
+      post.authorId.toString(),
+      [...(await this.friendsService.getContentAudienceIds(userId)), userId],
+    );
     this.notificationsGateway.emitToUsers(audience, 'feed:new_post', {
       itemType: 'share',
       share: shareDto,
@@ -525,15 +539,11 @@ export class PostsService {
   }
 
   async listAuthorPosts(viewerId: string, authorId: string) {
-    if (!Types.ObjectId.isValid(authorId)) {
-      throw new BadRequestException('Invalid user id.');
-    }
-    if (viewerId !== authorId) {
-      const visible = await this.friendsService.getFeedAuthorIds(viewerId);
-      if (!visible.includes(authorId)) {
-        throw new ForbiddenException('You cannot view these posts.');
-      }
-    }
+    await this.friendsService.assertCanViewProfile(
+      viewerId,
+      authorId,
+      'You cannot view these posts.',
+    );
     const posts = await this.postModel
       .find({
         authorId: new Types.ObjectId(authorId),
@@ -587,58 +597,26 @@ export class PostsService {
   }
 
   private async assertCanViewPost(viewerId: string, post: PostDocument) {
-    if (post.authorId.toString() === viewerId) return;
-    const visible = await this.friendsService.getFeedAuthorIds(viewerId);
-    if (!visible.includes(post.authorId.toString())) {
-      throw new ForbiddenException('You cannot view this post.');
-    }
+    await this.friendsService.assertCanViewProfile(
+      viewerId,
+      post.authorId.toString(),
+      'You cannot view this post.',
+    );
   }
 
-  async getFeed(viewerId: string, limit = 20, skip = 0) {
-    const authorIds = await this.friendsService.getFeedAuthorIds(viewerId);
-    const objectIds = authorIds.map((id) => new Types.ObjectId(id));
-    const safeLimit = Math.min(Math.max(limit, 1), 50);
-    const safeSkip = Math.max(skip, 0);
-
-    const posts = await this.postModel
+  /** The most recent share of each post made by one of these users. */
+  async latestSharesByPost(postIds: Types.ObjectId[], sharerIds: string[]) {
+    const latest = new Map<string, PostShareDocument>();
+    if (!postIds.length || !sharerIds.length) return latest;
+    const shares = await this.shareModel
       .find({
-        authorId: { $in: objectIds },
-        isDeleted: false,
-        status: PostStatus.PUBLISHED,
+        postId: { $in: postIds },
+        sharerId: { $in: sharerIds.map((id) => new Types.ObjectId(id)) },
       })
-      .sort({ createdAt: -1 })
-      .skip(safeSkip)
-      .limit(safeLimit)
+      .sort({ createdAt: 1 })
       .exec();
-
-    const shareDocs = await this.shareModel
-      .find({ sharerId: { $in: objectIds } })
-      .sort({ createdAt: -1 })
-      .skip(safeSkip)
-      .limit(safeLimit)
-      .exec();
-    const shares = (
-      await Promise.all(
-        shareDocs.map(async (share) => {
-          const original = await this.postModel.findById(share.postId).exec();
-          if (
-            !original ||
-            original.isDeleted ||
-            original.status !== PostStatus.PUBLISHED
-          ) {
-            return null;
-          }
-          return this.toShareDto(share, viewerId, original);
-        }),
-      )
-    ).filter((share) => share !== null);
-
-    return {
-      posts: await Promise.all(posts.map((p) => this.toPostDto(p, viewerId))),
-      shares,
-      limit: safeLimit,
-      skip: safeSkip,
-    };
+    shares.forEach((share) => latest.set(share.postId.toString(), share));
+    return latest;
   }
 
   private async notifyPostOwner(
@@ -663,7 +641,7 @@ export class PostsService {
     });
   }
 
-  private async toShareDto(
+  async toShareDto(
     share: PostShareDocument,
     viewerId?: string,
     original?: PostDocument | null,
@@ -725,7 +703,7 @@ export class PostsService {
     return post;
   }
 
-  private async toPostDto(post: PostDocument, viewerId?: string) {
+  async toPostDto(post: PostDocument, viewerId?: string) {
     const author = await this.usersService.findById(post.authorId.toString());
     const likes = post.likes.map((id) => id.toString());
     const dislikes = post.dislikes.map((id) => id.toString());
@@ -756,6 +734,8 @@ export class PostsService {
       shareCount,
       viewerHasShared,
       status: post.status,
+      category: post.category ?? null,
+      categoryStatus: post.categoryStatus ?? CategoryStatus.PENDING,
       isDeleted: post.isDeleted,
       viewerReaction: viewerId
         ? likes.includes(viewerId)

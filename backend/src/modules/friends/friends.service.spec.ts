@@ -76,6 +76,7 @@ describe('FriendsService', () => {
         fullName: id === senderId ? 'Sender' : 'Receiver',
         email: `${id}@example.com`,
         isActive: true,
+        profileVisibility: 'public',
       })),
       findByIds: jest.fn().mockResolvedValue([]),
       toPublicUser: jest.fn().mockImplementation((u) => ({

@@ -72,7 +72,7 @@ export class NotificationsGateway
       if (this.userModel) {
         const account = await this.userModel
           .findById(userId)
-          .select('isActive suspendedAt suspensionReason')
+          .select('isActive suspendedAt suspensionReason onboardingCompleted')
           .lean();
         if (account?.suspendedAt) {
           // A session that was open (or refreshed) during a suspension is told why, then closed.
@@ -89,7 +89,12 @@ export class NotificationsGateway
           setTimeout(() => client.disconnect(true), 500);
           return;
         }
-        if (!account || account.isActive === false) {
+        // Like the REST guard, realtime features open only after the interests are chosen.
+        if (
+          !account ||
+          account.isActive === false ||
+          !account.onboardingCompleted
+        ) {
           client.disconnect(true);
           return;
         }
@@ -159,7 +164,11 @@ export class NotificationsGateway
   }
 
   emitToOnlineUsers(event: string, payload: unknown) {
-    this.emitToUsers([...this.socketsByUser.keys()], event, payload);
+    this.emitToUsers(this.onlineUserIds(), event, payload);
+  }
+
+  onlineUserIds(): string[] {
+    return [...this.socketsByUser.keys()];
   }
 
   private async emitPresence(userId: string, status: 'online' | 'offline') {

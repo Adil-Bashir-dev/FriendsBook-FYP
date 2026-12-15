@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { CategorizationModule } from '../categorization/categorization.module';
 import { FriendsModule } from '../friends/friends.module';
 import { MediaModule } from '../media/media.module';
 import { ModerationModule } from '../moderation/moderation.module';
@@ -22,6 +23,7 @@ import { Reel, ReelSchema } from './schemas/reel.schema';
     forwardRef(() => UsersModule),
     forwardRef(() => FriendsModule),
     ModerationModule,
+    CategorizationModule,
     MediaModule,
   ],
   controllers: [ReelsController],

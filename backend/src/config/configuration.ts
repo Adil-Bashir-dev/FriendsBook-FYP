@@ -83,6 +83,18 @@ export default () => ({
     /** How often content held because the provider failed is checked again. */
     retryIntervalMs: parseInt(process.env.AI_MODERATION_RETRY_INTERVAL_MS ?? '120000', 10),
   },
+  // Sorts posts and reels into topics; separate from moderation. Any OpenAI-compatible API works.
+  categorization: {
+    apiUrl: process.env.AI_CATEGORY_API_URL || 'https://api.openai.com/v1',
+    apiKey:
+      process.env.AI_CATEGORY_API_KEY || process.env.OPENAI_API_KEY || '',
+    model: process.env.AI_CATEGORY_MODEL || 'gpt-4o-mini',
+    /** How often pending and failed items are picked up again. 0 turns the background run off. */
+    retryIntervalMs: parseInt(
+      process.env.AI_CATEGORY_RETRY_INTERVAL_MS ?? '60000',
+      10,
+    ),
+  },
   marketplace: {
     // M8 D1=D: mock (default) | external (swappable stub)
     provider: process.env.MARKETPLACE_PROVIDER ?? 'mock',

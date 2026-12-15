@@ -60,6 +60,14 @@ export class ReelsController {
     );
   }
 
+  @Get('author/:userId')
+  listAuthor(
+    @Req() req: { user: { userId: string } },
+    @Param('userId') userId: string,
+  ) {
+    return this.reelsService.listAuthorReels(req.user.userId, userId);
+  }
+
   @Post(':id/like')
   like(
     @Req() req: { user: { userId: string } },

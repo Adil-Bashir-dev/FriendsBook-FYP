@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
+import { CategorizationService } from '../categorization/categorization.service';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -35,9 +36,11 @@ describe('PostsService', () => {
   };
   let notificationsService: { createNotification: jest.Mock };
   let notificationsGateway: { emitToUsers: jest.Mock };
+  let categorizationService: { kick: jest.Mock };
   let friendsService: {
     getContentAudienceIds: jest.Mock;
-    getFeedAuthorIds: jest.Mock;
+    assertCanViewProfile: jest.Mock;
+    filterViewers: jest.Mock;
   };
   let usersService: { findById: jest.Mock; findByIds: jest.Mock; toPublicUser: jest.Mock };
 
@@ -86,9 +89,11 @@ describe('PostsService', () => {
     };
     notificationsService = { createNotification: jest.fn() };
     notificationsGateway = { emitToUsers: jest.fn() };
+    categorizationService = { kick: jest.fn() };
     friendsService = {
       getContentAudienceIds: jest.fn().mockResolvedValue([otherId]),
-      getFeedAuthorIds: jest.fn().mockResolvedValue([userId, otherId]),
+      assertCanViewProfile: jest.fn().mockResolvedValue(undefined),
+      filterViewers: jest.fn(),
     };
     usersService = {
       findById: jest.fn().mockResolvedValue({
@@ -124,6 +129,7 @@ describe('PostsService', () => {
         { provide: ModerationService, useValue: moderationService },
         { provide: NotificationsService, useValue: notificationsService },
         { provide: NotificationsGateway, useValue: notificationsGateway },
+        { provide: CategorizationService, useValue: categorizationService },
       ],
     }).compile();
 
@@ -196,6 +202,33 @@ describe('PostsService', () => {
     );
     expect(doc.likes.map(String)).not.toContain(userId);
     expect(notificationsService.createNotification).not.toHaveBeenCalled();
+  });
+
+  it('refuses every action on a post of a profile the viewer cannot see', async () => {
+    postModel.findById.mockReturnValue({
+      exec: jest.fn().mockResolvedValue({
+        _id: new Types.ObjectId(postId),
+        authorId: new Types.ObjectId(otherId),
+        isDeleted: false,
+        status: PostStatus.PUBLISHED,
+        likes: [],
+        dislikes: [],
+      }),
+    });
+    friendsService.assertCanViewProfile.mockRejectedValue(new ForbiddenException());
+    for (const attempt of [
+      () => service.getPost(userId, postId),
+      () => service.likePost(userId, postId),
+      () => service.dislikePost(userId, postId),
+      () => service.listComments(userId, postId),
+      () => service.addComment(userId, postId, 'hi'),
+      () => service.sharePost(userId, postId),
+      () => service.listLikers(userId, postId),
+      () => service.listSharers(userId, postId),
+      () => service.listAuthorPosts(userId, otherId),
+    ]) {
+      await expect(attempt()).rejects.toBeInstanceOf(ForbiddenException);
+    }
   });
 
   it('soft-deletes only own posts', async () => {

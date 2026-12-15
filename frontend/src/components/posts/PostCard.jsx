@@ -15,23 +15,21 @@ import { loadComments, loadPostLikers, loadPostSharers } from '../../features/fe
 import { openAuthorStory } from '../../features/stories/storiesSlice';
 import { StoryAvatarRing } from '../stories/StoriesBar';
 import Alert from '../auth/Alert';
+import { mediaSrc } from '../../utils/mediaSrc';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
 function PersonFace({ user, name }) {
-  if (user?.profilePicture) {
-    return (
-      <img
-        src={user.profilePicture}
-        alt=""
-        className="h-9 w-9 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
-      {nameInitials(name)}
-    </span>
+    <ProfileImage
+      src={user?.profilePicture}
+      className="h-9 w-9 rounded-full object-cover"
+    >
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+        {nameInitials(name)}
+      </span>
+    </ProfileImage>
   );
 }
 
@@ -192,6 +190,7 @@ function PostCard({
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState(null);
+  const accessToken = useSelector((state) => state.auth.accessToken);
   const likers = useSelector((state) =>
     post?.id ? state.feed.likersByPost[post.id] : null,
   );
@@ -364,7 +363,7 @@ function PostCard({
       ) : null}
       {post.mediaUrls?.length ? (
         <PostMedia
-          urls={post.mediaUrls}
+          urls={post.mediaUrls.map((url) => mediaSrc(url, post.author, accessToken))}
           mediaType={post.mediaType}
         />
       ) : null}

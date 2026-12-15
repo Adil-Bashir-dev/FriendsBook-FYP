@@ -6,6 +6,7 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import { tokensRefreshed } from '../../features/auth/authSlice';
 import { withFreshToken } from '../../features/marketplace/freshToken';
 import { authApi, marketplaceApi } from '../../services/api';
+import ProfileImage from '../../components/ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 
 function money(value) {
@@ -119,11 +120,9 @@ function OrderCard({ order, accessToken, onChange }) {
           <div className="flex items-center justify-between gap-3">
             <dt>Buyer</dt>
             <dd className="flex items-center gap-2">
-              {order.buyerPicture ? (
-                <img src={order.buyerPicture} alt="" className="h-6 w-6 rounded-full object-cover" />
-              ) : (
+              <ProfileImage src={order.buyerPicture} className="h-6 w-6 rounded-full object-cover">
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-[10px] font-semibold text-slate-700">{nameInitials(order.buyerName || 'Buyer')}</span>
-              )}
+              </ProfileImage>
               <span>{order.buyerName || 'Buyer'}</span>
             </dd>
           </div>

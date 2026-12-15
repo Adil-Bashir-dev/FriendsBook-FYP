@@ -1,5 +1,10 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import {
+  CategoryStatus,
+  CONTENT_CATEGORIES,
+  type ContentCategory,
+} from '../../../common/constants/interest.constants';
 
 export type PostDocument = HydratedDocument<Post>;
 
@@ -59,6 +64,27 @@ export class Post {
   })
   status!: PostStatus;
 
+  /** Topic chosen by the AI categorizer; absent until categoryStatus is completed. */
+  @Prop({ type: String, enum: CONTENT_CATEGORIES, required: false })
+  category?: ContentCategory;
+
+  @Prop({
+    type: String,
+    enum: CategoryStatus,
+    default: CategoryStatus.PENDING,
+  })
+  categoryStatus!: CategoryStatus;
+
+  @Prop({ required: false })
+  categorizedAt?: Date;
+
+  @Prop({ required: false, default: 0 })
+  categoryAttempts!: number;
+
+  /** The categorizer leaves the item alone until then. */
+  @Prop({ required: false })
+  categoryNextAttemptAt?: Date;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -67,4 +93,14 @@ export const PostSchema = SchemaFactory.createForClass(Post);
 
 PostSchema.index({ authorId: 1, createdAt: -1 });
 PostSchema.index({ createdAt: -1 });
+// Home feed: one category at a time, newest first.
+PostSchema.index({
+  status: 1,
+  isDeleted: 1,
+  category: 1,
+  createdAt: -1,
+  _id: -1,
+});
+// Categorizer queue.
+PostSchema.index({ categoryStatus: 1, categoryNextAttemptAt: 1 });
 PostSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });

@@ -11,6 +11,11 @@ import {
   isStrongPassword,
   PASSWORD_RULE_MESSAGE,
 } from '../../common/utils/password.util';
+import {
+  InterestCategory,
+  isPublicProfile,
+  ProfileVisibility,
+} from '../../common/constants/interest.constants';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { User, UserDocument } from './schemas/user.schema';
 
@@ -19,7 +24,10 @@ export class UsersService {
   constructor(@InjectModel(User.name) private readonly userModel: Model<UserDocument>) {}
 
   create(data: Partial<User>): Promise<UserDocument> {
-    return this.userModel.create(data);
+    return this.userModel.create({
+      profileVisibility: ProfileVisibility.PUBLIC,
+      ...data,
+    });
   }
 
   findByEmail(email: string): Promise<UserDocument | null> {
@@ -93,6 +101,31 @@ export class UsersService {
     return user;
   }
 
+  async completeOnboarding(
+    userId: string,
+    interests: InterestCategory[],
+  ): Promise<UserDocument> {
+    return this.requireUpdated(userId, {
+      feedInterests: interests,
+      onboardingCompleted: true,
+    });
+  }
+
+  async setVisibility(
+    userId: string,
+    profileVisibility: ProfileVisibility,
+  ): Promise<UserDocument> {
+    return this.requireUpdated(userId, { profileVisibility });
+  }
+
+  private async requireUpdated(userId: string, update: Partial<User>) {
+    const user = await this.updateById(userId, update);
+    if (!user || !user.isActive) {
+      throw new NotFoundException('User not found');
+    }
+    return user;
+  }
+
   async changePassword(
     userId: string,
     currentPassword: string,
@@ -125,18 +158,36 @@ export class UsersService {
     return { message: 'Password updated.' };
   }
 
-  toPublicUser(user: UserDocument) {
+  /**
+   * How a user appears to others. A private profile only shows its name and picture
+   * unless the caller has checked that this viewer may see it.
+   */
+  toPublicUser(user: UserDocument, canViewProfile = false) {
+    const isPublic = isPublicProfile(user);
+    const showDetails = canViewProfile || isPublic;
     return {
       id: user._id.toString(),
       fullName: user.fullName,
-      email: user.email,
+      email: showDetails ? user.email : '',
       profilePicture: user.profilePicture ?? null,
-      bio: user.bio ?? '',
-      location: user.location ?? '',
-      interests: user.interests ?? [],
+      bio: showDetails ? (user.bio ?? '') : '',
+      location: showDetails ? (user.location ?? '') : '',
+      interests: showDetails ? (user.interests ?? []) : [],
+      profileVisibility: isPublic
+        ? ProfileVisibility.PUBLIC
+        : ProfileVisibility.PRIVATE,
       role: user.role,
       isActive: user.isActive,
       createdAt: user.createdAt,
+    };
+  }
+
+  /** The signed-in user's own account. */
+  toSelfUser(user: UserDocument) {
+    return {
+      ...this.toPublicUser(user, true),
+      feedInterests: user.feedInterests ?? [],
+      onboardingCompleted: Boolean(user.onboardingCompleted),
     };
   }
 }

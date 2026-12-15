@@ -94,6 +94,9 @@ export function connectAppSocket(accessToken, handlers = {}) {
   socket.on('user:updated', (payload) => {
     handlersRef.onUserUpdated?.(payload);
   });
+  socket.on('profile:visibility', (payload) => {
+    handlersRef.onProfileVisibility?.(payload);
+  });
   socket.on('social:updated', (payload) => {
     handlersRef.onSocialUpdated?.(payload);
   });

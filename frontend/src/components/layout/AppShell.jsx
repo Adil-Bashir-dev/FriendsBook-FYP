@@ -24,6 +24,7 @@ import {
   loadFeed,
   moderationUpdated,
   postDeleted,
+  profileVisibilityChanged,
   reactionUpdated,
   reelCommentReceived,
   reelDeleted,
@@ -80,6 +81,7 @@ import {
 import StoryViewer from '../stories/StoryViewer';
 import SuspensionDialog from './SuspensionDialog';
 import ThemeToggle from '../theme/ThemeToggle';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 
 function AppShell({ children }) {
@@ -183,6 +185,11 @@ function AppShell({ children }) {
         dispatch(chatUserUpdated(payload));
         dispatch(notificationsUserUpdated(payload));
         syncCallPeer(next);
+      },
+      onProfileVisibility: (payload) => {
+        if (!payload?.userId) return;
+        dispatch(profileVisibilityChanged(payload));
+        if (payload.userId === viewedUserId) dispatch(loadUserProfile(viewedUserId));
       },
       onSocialUpdated: (payload) => {
         if (!payload?.userId) return;
@@ -307,17 +314,14 @@ function AppShell({ children }) {
                 to={`/users/${user.id}`}
                 className="inline-flex min-w-0 items-center gap-3"
               >
-                {user.profilePicture ? (
-                  <img
-                    src={user.profilePicture}
-                    alt=""
-                    className="h-16 w-16 rounded-full object-cover"
-                  />
-                ) : (
+                <ProfileImage
+                  src={user.profilePicture}
+                  className="h-16 w-16 rounded-full object-cover"
+                >
                   <span className="inline-flex h-16 w-16 items-center justify-center rounded-full bg-slate-200 text-xl font-semibold text-slate-700">
                     {nameInitials(user.fullName)}
                   </span>
-                )}
+                </ProfileImage>
                 <span className="truncate text-2xl font-bold text-slate-900">{user.fullName}</span>
               </Link>
             ) : (

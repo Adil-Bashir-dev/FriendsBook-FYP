@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Mic, MicOff, Phone, PhoneOff } from 'lucide-react';
+import ProfileImage from '../../components/ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import {
   acceptIncomingCall,
@@ -20,11 +21,9 @@ function CallAvatar({ user, live }) {
         <span className="absolute inset-0 animate-pulse rounded-full bg-sky-100" />
       ) : null}
       <span className="relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-3xl font-semibold text-slate-700 ring-4 ring-white shadow-md">
-        {user?.profilePicture ? (
-          <img src={user.profilePicture} alt="" className="h-full w-full object-cover" />
-        ) : (
-          nameInitials(name)
-        )}
+        <ProfileImage src={user?.profilePicture} className="h-full w-full object-cover">
+          {nameInitials(name)}
+        </ProfileImage>
       </span>
     </span>
   );

@@ -1,14 +1,16 @@
-﻿import { useEffect, useRef, useState } from 'react';
+﻿import { Fragment, useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Plus, Type, Video } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import ConfirmDialog from '../components/ConfirmDialog';
 import AppShell from '../components/layout/AppShell';
+import FeedEnd from '../components/posts/FeedEnd';
 import ImageCropper, { cropImageFile } from '../components/posts/ImageCropper';
 import PostCard from '../components/posts/PostCard';
 import ReelCard from '../components/posts/ReelCard';
 import StoriesBar from '../components/stories/StoriesBar';
+import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import { fetchCurrentUser } from '../features/auth/authSlice';
 import {
@@ -154,7 +156,8 @@ function AppHomePage() {
   useEffect(() => () => window.clearTimeout(successTimer.current), []);
   const navigate = useNavigate();
   const { accessToken, user } = useSelector((state) => state.auth);
-  const { items, status, error, info, commentsByPost, createStatus } =
+  const signedIn = Boolean(accessToken);
+  const { items, openedPost, status, error, info, commentsByPost, createStatus } =
     useSelector((state) => state.feed);
   const {
     rings,
@@ -198,14 +201,15 @@ function AppHomePage() {
       : null;
 
   useEffect(() => {
-    if (!accessToken) {
+    if (!signedIn) {
       navigate('/login');
       return;
     }
     dispatch(fetchCurrentUser());
     dispatch(loadFeed());
     dispatch(loadStories());
-  }, [accessToken, dispatch, navigate]);
+    // Renewing an expired token while scrolling must not send the feed back to the top.
+  }, [signedIn, dispatch, navigate]);
 
   useEffect(() => {
     if (storyDeleteStatus !== 'failed' || !storiesError) return undefined;
@@ -245,7 +249,7 @@ function AppHomePage() {
       else if (focusPanel === 'shares') dispatch(loadPostSharers(focusPostId));
       else if (focusPanel === 'comments') dispatch(loadComments(focusPostId));
     }
-    const found = items.some(
+    const found = openedPost?.id === focusPostId || items.some(
       (item) =>
         (item.itemType === 'post' && item.post?.id === focusPostId) ||
         (item.itemType === 'share' && item.share?.post?.id === focusPostId),
@@ -271,7 +275,7 @@ function AppHomePage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [focusPostId, focusCommentId, focusPanel, items, dispatch]);
+  }, [focusPostId, focusCommentId, focusPanel, items, openedPost, dispatch]);
 
   if (!accessToken) return null;
 
@@ -357,7 +361,6 @@ function AppHomePage() {
     setReelFile(null);
     setReelCaption('');
     setShowComposer(false);
-    dispatch(loadFeed());
     dismissSuccessSoon(clearFeedMessages);
   };
 
@@ -464,13 +467,20 @@ function AppHomePage() {
     dismissSuccessSoon(clearStoriesMessages);
   };
 
+  // Where the feed moves from the viewer's interests to everything else.
+  const lastMatchIndex = items.findLastIndex((item) => item.stage === 1);
+  const firstRemainingIndex =
+    lastMatchIndex >= 0
+      ? items.findIndex((item, index) => index > lastMatchIndex && item.stage === 2)
+      : -1;
+
   const feedError = error || storiesError;
   const feedInfo = info || storiesInfo;
   const focusedPost = focusPostId
     ? items.find((item) => item.itemType === 'post' && item.post?.id === focusPostId)?.post ||
       items.find((item) => item.itemType === 'share' && item.share?.post?.id === focusPostId)
         ?.share?.post ||
-      null
+      (openedPost?.id === focusPostId ? openedPost : null)
     : null;
 
   return (
@@ -675,11 +685,9 @@ function AppHomePage() {
         >
           <span className="relative shrink-0">
             <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-slate-200 text-sm font-semibold text-slate-700">
-              {user?.profilePicture ? (
-                <img src={user.profilePicture} alt="" className="h-full w-full object-cover" />
-              ) : (
-                nameInitials(user?.fullName) || '+'
-              )}
+              <ProfileImage src={user?.profilePicture} className="h-full w-full object-cover">
+                {nameInitials(user?.fullName) || '+'}
+              </ProfileImage>
             </span>
             <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900 text-white ring-2 ring-[var(--fb-elevated)]">
               <Plus className="h-3 w-3" />
@@ -863,19 +871,20 @@ function AppHomePage() {
         <p className="text-sm text-slate-500">Loading feed…</p>
       ) : null}
 
-      {status !== 'loading' && items.length === 0 ? (
-        <p className="rounded-2xl bg-white/90 p-6 text-sm text-slate-500 ring-1 ring-slate-200">
-          No posts yet. Follow friends or create the first post.
-        </p>
-      ) : null}
-
       <div className="space-y-4">
-        {items.map((item) => {
+        {items.map((item, index) => {
+          const divider =
+            index === firstRemainingIndex ? (
+              <p className="pt-2 text-center text-sm font-medium text-slate-500">
+                More posts and reels from FriendsBook
+              </p>
+            ) : null;
           if (item.itemType === 'reel' && item.reel) {
             const reel = item.reel;
             return (
+              <Fragment key={`reel-${reel.id}`}>
+              {divider}
               <ReelCard
-                key={`reel-${reel.id}`}
                 reel={reel}
                 currentUserId={user?.id}
                 onDelete={(reelId) =>
@@ -885,6 +894,7 @@ function AppHomePage() {
                   })
                 }
               />
+              </Fragment>
             );
           }
 
@@ -892,8 +902,9 @@ function AppHomePage() {
           const post = share?.post || item.post;
           if (!post) return null;
           return (
+            <Fragment key={`post-${post.id}`}>
+            {divider}
             <PostCard
-              key={share ? `share-${share.id}` : `post-${post.id}`}
               post={post}
               share={share}
               currentUserId={user?.id}
@@ -936,17 +947,11 @@ function AppHomePage() {
                 return result;
               }}
             />
+            </Fragment>
           );
         })}
       </div>
-      {status === 'succeeded' ? (
-        <Link
-          to="/friends"
-          className="block rounded-2xl bg-white/90 p-6 text-center text-sm font-medium text-slate-700 ring-1 ring-slate-200"
-        >
-          Make new friends to see new posts and reels
-        </Link>
-      ) : null}
+      <FeedEnd />
         </>
       )}
       <ConfirmDialog

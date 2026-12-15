@@ -1,32 +1,31 @@
 import { MoreVertical, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { openAuthorStory } from '../../features/stories/storiesSlice';
 import { StoryAvatarRing } from '../stories/StoriesBar';
+import { mediaSrc } from '../../utils/mediaSrc';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 import ReelActions from './ReelActions';
 
 function PersonFace({ user, name }) {
-  if (user?.profilePicture) {
-    return (
-      <img
-        src={user.profilePicture}
-        alt=""
-        className="h-9 w-9 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
-      {nameInitials(name)}
-    </span>
+    <ProfileImage
+      src={user?.profilePicture}
+      className="h-9 w-9 rounded-full object-cover"
+    >
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+        {nameInitials(name)}
+      </span>
+    </ProfileImage>
   );
 }
 
 function ReelCard({ reel, currentUserId, onDelete }) {
   const dispatch = useDispatch();
+  const accessToken = useSelector((state) => state.auth.accessToken);
   const navigate = useNavigate();
   const avatarClickRef = useRef(false);
   const menuRef = useRef(null);
@@ -131,7 +130,7 @@ function ReelCard({ reel, currentUserId, onDelete }) {
       ) : null}
       <video
         className="mt-3 block max-h-96 w-full rounded-lg bg-black"
-        src={reel.videoUrl}
+        src={mediaSrc(reel.videoUrl, reel.author, accessToken)}
         controls
         playsInline
         preload="metadata"

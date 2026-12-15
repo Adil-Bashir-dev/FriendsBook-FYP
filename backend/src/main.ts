@@ -5,12 +5,18 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { NextFunction, Request, Response } from 'express';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { ProfileMediaAccess } from './modules/posts/profile-media.access';
 import { StoryMediaAccess } from './modules/stories/story-media.access';
 
 async function bootstrap() {
   // rawBody keeps the exact request bytes on req.rawBody for SafePay webhook signatures; parsed bodies are unchanged.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     rawBody: true,
+  });
+
+  const profileMedia = app.get(ProfileMediaAccess);
+  app.use('/uploads', (req: Request, res: Response, next: NextFunction) => {
+    void profileMedia.allow(req, res, next);
   });
 
   const storyMedia = app.get(StoryMediaAccess);

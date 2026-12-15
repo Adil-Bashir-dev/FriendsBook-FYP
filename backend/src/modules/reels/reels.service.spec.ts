@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
+import { CategorizationService } from '../categorization/categorization.service';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
 import { ModerationService } from '../moderation/moderation.service';
@@ -66,6 +67,7 @@ describe('ReelsService', () => {
         { provide: NotificationsGateway, useValue: { emitToUsers: jest.fn() } },
         { provide: UsersService, useValue: { findById: jest.fn().mockResolvedValue(null) } },
         { provide: FriendsService, useValue: {} },
+        { provide: CategorizationService, useValue: { kick: jest.fn() } },
         { provide: ModerationService, useValue: moderationService },
         { provide: MediaService, useValue: mediaService },
       ],

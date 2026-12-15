@@ -4,6 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AppShell from '../components/layout/AppShell';
+import ProfileImage from '../components/ProfileImage';
 import { nameInitials } from '../utils/nameInitials';
 import {
   acceptFriendRequest,
@@ -17,19 +18,15 @@ import {
 } from '../features/friends/friendsSlice';
 
 function PersonFace({ person, name }) {
-  if (person?.profilePicture) {
-    return (
-      <img
-        src={person.profilePicture}
-        alt=""
-        className="h-11 w-11 shrink-0 rounded-full object-cover"
-      />
-    );
-  }
   return (
-    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
-      {nameInitials(name) || '?'}
-    </span>
+    <ProfileImage
+      src={person?.profilePicture}
+      className="h-11 w-11 shrink-0 rounded-full object-cover"
+    >
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+        {nameInitials(name) || '?'}
+      </span>
+    </ProfileImage>
   );
 }
 

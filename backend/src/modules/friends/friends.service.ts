@@ -11,6 +11,8 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { FRIEND_REQUEST_PENDING_EXPIRY_MS } from '../../common/constants/social.constants';
+import { isPublicProfile } from '../../common/constants/interest.constants';
+import { UserDocument } from '../users/schemas/user.schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/schemas/notification.schema';
 import { UsersService } from '../users/users.service';
@@ -200,15 +202,22 @@ export class FriendsService {
 
     const users = await this.usersService.findByIds([...userIds]);
     const userMap = new Map(users.map((u) => [u._id.toString(), u]));
+    const viewable = await this.getViewable(userId, users);
 
     return {
       requests: requests.map((req) => ({
         ...this.toRequestDto(req),
         sender: userMap.has(req.senderId.toString())
-          ? this.usersService.toPublicUser(userMap.get(req.senderId.toString())!)
+          ? this.usersService.toPublicUser(
+              userMap.get(req.senderId.toString())!,
+              viewable.has(req.senderId.toString()),
+            )
           : null,
         receiver: userMap.has(req.receiverId.toString())
-          ? this.usersService.toPublicUser(userMap.get(req.receiverId.toString())!)
+          ? this.usersService.toPublicUser(
+              userMap.get(req.receiverId.toString())!,
+              viewable.has(req.receiverId.toString()),
+            )
           : null,
       })),
     };
@@ -283,12 +292,12 @@ export class FriendsService {
       .exec();
   }
 
-  async listFriends(userId: string) {
+  async listFriends(userId: string, viewerId = userId) {
     await this.requireActiveUser(userId);
     const friendIds = await this.getFriendIds(userId);
     const friends = await this.usersService.findByIds(friendIds);
     return {
-      friends: friends.map((u) => this.usersService.toPublicUser(u)),
+      friends: await this.presentUsers(viewerId, friends),
     };
   }
 
@@ -327,6 +336,90 @@ export class FriendsService {
   }
 
   /**
+   * The single access rule for profiles and everything they publish: public profiles are open
+   * to every signed-in user, private ones to their owner, friends and followers only.
+   * Inactive, suspended and deleted accounts are never viewable.
+   */
+  async getViewableProfileIds(
+    viewerId: string,
+    ownerIds: string[],
+  ): Promise<Set<string>> {
+    const owners = await this.usersService.findByIds([...new Set(ownerIds)]);
+    return this.getViewable(viewerId, owners);
+  }
+
+  private async getViewable(
+    viewerId: string,
+    owners: UserDocument[],
+  ): Promise<Set<string>> {
+    const viewable = new Set<string>();
+    const restricted: Types.ObjectId[] = [];
+    for (const owner of owners) {
+      const id = owner._id.toString();
+      if (id === viewerId || isPublicProfile(owner)) viewable.add(id);
+      else restricted.push(new Types.ObjectId(id));
+    }
+    if (restricted.length === 0) return viewable;
+
+    const viewer = new Types.ObjectId(viewerId);
+    const [follows, friendships] = await Promise.all([
+      this.followModel
+        .find({ followerId: viewer, followingId: { $in: restricted } })
+        .exec(),
+      this.friendRequestModel
+        .find({
+          status: FriendRequestStatus.ACCEPTED,
+          $or: [
+            { senderId: viewer, receiverId: { $in: restricted } },
+            { receiverId: viewer, senderId: { $in: restricted } },
+          ],
+        })
+        .exec(),
+    ]);
+    follows.forEach((edge) => viewable.add(edge.followingId.toString()));
+    friendships.forEach((edge) => {
+      const sender = edge.senderId.toString();
+      viewable.add(sender === viewerId ? edge.receiverId.toString() : sender);
+    });
+    return viewable;
+  }
+
+  async canViewProfile(viewerId: string, ownerId: string): Promise<boolean> {
+    return (await this.getViewableProfileIds(viewerId, [ownerId])).has(ownerId);
+  }
+
+  async assertCanViewProfile(
+    viewerId: string,
+    ownerId: string,
+    message = 'This profile is private.',
+  ) {
+    if (!Types.ObjectId.isValid(ownerId)) {
+      throw new BadRequestException('Invalid user id.');
+    }
+    if (!(await this.canViewProfile(viewerId, ownerId))) {
+      throw new ForbiddenException(message);
+    }
+  }
+
+  /** Users as this viewer may see them; private profiles keep their details hidden. */
+  async presentUsers(viewerId: string, users: UserDocument[]) {
+    const viewable = await this.getViewable(viewerId, users);
+    return users.map((user) =>
+      this.usersService.toPublicUser(user, viewable.has(user._id.toString())),
+    );
+  }
+
+  /** Keeps only the users allowed to see this owner's content. */
+  async filterViewers(ownerId: string, userIds: string[]): Promise<string[]> {
+    const owner = await this.usersService.findById(ownerId);
+    if (!owner?.isActive) return [];
+    if (isPublicProfile(owner)) return userIds;
+    const allowed = new Set(await this.getContentAudienceIds(ownerId));
+    allowed.add(ownerId);
+    return userIds.filter((id) => allowed.has(id));
+  }
+
+  /**
    * Feed audience authors for a viewer (D4=C):
    * self ∪ following ∪ friends.
    */
@@ -355,7 +448,16 @@ export class FriendsService {
       throw new BadRequestException('You cannot follow yourself.');
     }
 
-    await this.requireActiveUser(followingId);
+    // Following needs no approval, so a private profile is reached through a friend request instead.
+    const target = await this.requireActiveUser(followingId);
+    if (
+      !isPublicProfile(target) &&
+      !(await this.areFriends(followerId, followingId))
+    ) {
+      throw new ForbiddenException(
+        'This profile is private. Send a friend request instead.',
+      );
+    }
 
     let createdFollowId: string | undefined;
     try {
@@ -431,7 +533,7 @@ export class FriendsService {
     }
   }
 
-  async listFollowers(userId: string) {
+  async listFollowers(userId: string, viewerId = userId) {
     await this.requireActiveUser(userId);
     const edges = await this.followModel
       .find({ followingId: new Types.ObjectId(userId) })
@@ -439,10 +541,10 @@ export class FriendsService {
     const users = await this.usersService.findByIds(
       edges.map((e) => e.followerId.toString()),
     );
-    return { followers: users.map((u) => this.usersService.toPublicUser(u)) };
+    return { followers: await this.presentUsers(viewerId, users) };
   }
 
-  async listFollowing(userId: string) {
+  async listFollowing(userId: string, viewerId = userId) {
     await this.requireActiveUser(userId);
     const edges = await this.followModel
       .find({ followerId: new Types.ObjectId(userId) })
@@ -450,7 +552,7 @@ export class FriendsService {
     const users = await this.usersService.findByIds(
       edges.map((e) => e.followingId.toString()),
     );
-    return { following: users.map((u) => this.usersService.toPublicUser(u)) };
+    return { following: await this.presentUsers(viewerId, users) };
   }
 
   async areFriends(userA: string, userB: string): Promise<boolean> {

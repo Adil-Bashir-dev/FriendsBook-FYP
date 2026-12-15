@@ -10,20 +10,18 @@ import {
   loadReelSharers,
   shareReel,
 } from '../../features/feed/feedSlice';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 import Alert from '../auth/Alert';
 
 function PersonFace({ user, name }) {
-  if (user?.profilePicture) {
-    return (
-      <img src={user.profilePicture} alt="" className="h-9 w-9 rounded-full object-cover" />
-    );
-  }
   return (
-    <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
-      {nameInitials(name)}
-    </span>
+    <ProfileImage src={user?.profilePicture} className="h-9 w-9 rounded-full object-cover">
+      <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+        {nameInitials(name)}
+      </span>
+    </ProfileImage>
   );
 }
 

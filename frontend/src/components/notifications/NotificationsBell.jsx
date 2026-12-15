@@ -30,6 +30,7 @@ import {
 } from '../../features/notifications/notificationsSlice';
 import { openLikedStory } from '../../features/stories/storiesSlice';
 import ConfirmDialog from '../ConfirmDialog';
+import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
 import { formatTimestamp } from '../../utils/time';
 
@@ -319,15 +320,12 @@ function NotificationsBell() {
                     onClick={() => onOpenItem(notification)}
                   >
                     <span className="relative mt-0.5 shrink-0">
-                      {notification.actor?.profilePicture ? (
-                        <img
-                          src={notification.actor.profilePicture}
-                          alt=""
-                          className={`h-11 w-11 rounded-full object-cover ${
-                            unread ? 'ring-2 ring-[color:var(--fb-accent)] ring-offset-2 ring-offset-[color:var(--fb-surface)]' : ''
-                          }`}
-                        />
-                      ) : (
+                      <ProfileImage
+                        src={notification.actor?.profilePicture}
+                        className={`h-11 w-11 rounded-full object-cover ${
+                          unread ? 'ring-2 ring-[color:var(--fb-accent)] ring-offset-2 ring-offset-[color:var(--fb-surface)]' : ''
+                        }`}
+                      >
                         <span
                           className={`flex h-11 w-11 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700 ${
                             unread ? 'ring-2 ring-[color:var(--fb-accent)] ring-offset-2 ring-offset-[color:var(--fb-surface)]' : ''
@@ -335,7 +333,7 @@ function NotificationsBell() {
                         >
                           {nameInitials(actorName) || '?'}
                         </span>
-                      )}
+                      </ProfileImage>
                       <span
                         className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--fb-surface)] shadow-[0_0_0_1px_var(--fb-border)]"
                         style={{ color: mark.tone }}
