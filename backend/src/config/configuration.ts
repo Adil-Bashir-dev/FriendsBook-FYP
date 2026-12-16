@@ -10,11 +10,8 @@ export default () => ({
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
   },
   otp: {
-    // Single configured OTP expiry used by registration and password-reset flows.
-    expiresInMs: parseInt(
-      process.env.OTP_EXPIRES_IN_MS ?? String(OTP_EXPIRY_MS),
-      10,
-    ),
+    // Fixed on purpose (not read from the environment): the emails and pages state the same time.
+    expiresInMs: OTP_EXPIRY_MS,
   },
   auth: {
     // UC-2: lock after 5 consecutive failed attempts; duration = 15 minutes
@@ -28,10 +25,8 @@ export default () => ({
     ),
   },
   mail: {
-    host: process.env.SMTP_HOST ?? '',
-    port: parseInt(process.env.SMTP_PORT ?? '587', 10),
-    user: process.env.SMTP_USER ?? '',
-    pass: process.env.SMTP_PASS ?? '',
+    // Every email goes through Brevo's HTTPS API, so networks that block SMTP ports do not matter.
+    brevoApiKey: process.env.BREVO_API_KEY ?? '',
     from: process.env.MAIL_FROM ?? 'FriendsBook <noreply@friendsbook.local>',
   },
   google: {

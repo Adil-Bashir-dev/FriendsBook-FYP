@@ -14,6 +14,8 @@ const initialState = {
   info: null,
   pendingEmail: null,
   otpPurpose: null,
+  /** When the last sent OTP stops working, on this device's clock. 0: expired, null: none sent. */
+  otpExpiresAt: null,
 };
 
 function persistSession(accessToken, refreshToken, user) {
@@ -28,11 +30,17 @@ function clearSessionStorage() {
   localStorage.removeItem('fb_user');
 }
 
+/** The server says how long the OTP is valid, so a wrong clock on this device does not matter. */
+function withOtpDeadline(data) {
+  const seconds = data?.otpExpiresInSeconds;
+  return { ...data, otpExpiresAt: seconds > 0 ? Date.now() + seconds * 1000 : null };
+}
+
 export const registerUser = createAsyncThunk(
   'auth/register',
   async (payload, { rejectWithValue }) => {
     try {
-      return await authApi.register(payload);
+      return withOtpDeadline(await authApi.register(payload));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -65,7 +73,7 @@ export const forgotPassword = createAsyncThunk(
   'auth/forgotPassword',
   async (payload, { rejectWithValue }) => {
     try {
-      return await authApi.forgotPassword(payload);
+      return withOtpDeadline(await authApi.forgotPassword(payload));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -87,7 +95,7 @@ export const resendOtp = createAsyncThunk(
   'auth/resendOtp',
   async (payload, { rejectWithValue }) => {
     try {
-      return await authApi.resendOtp(payload);
+      return withOtpDeadline(await authApi.resendOtp(payload));
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -171,6 +179,11 @@ const authSlice = createSlice({
       state.status = 'failed';
       state.error = action.payload || 'Something went wrong';
     };
+    /** The server has the last word on expiry, whatever the countdown shows. */
+    const otpRejected = (state, action) => {
+      rejected(state, action);
+      if (String(action.payload).startsWith('OTP expired')) state.otpExpiresAt = 0;
+    };
 
     builder
       .addCase(registerUser.pending, pending)
@@ -179,14 +192,16 @@ const authSlice = createSlice({
         state.info = action.payload.message;
         state.pendingEmail = action.payload.email;
         state.otpPurpose = 'registration';
+        state.otpExpiresAt = action.payload.otpExpiresAt;
       })
       .addCase(registerUser.rejected, rejected)
       .addCase(verifyOtp.pending, pending)
       .addCase(verifyOtp.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.info = action.payload.message;
+        state.otpExpiresAt = null;
       })
-      .addCase(verifyOtp.rejected, rejected)
+      .addCase(verifyOtp.rejected, otpRejected)
       .addCase(loginUser.pending, pending)
       .addCase(loginUser.fulfilled, (state, action) => {
         state.status = 'succeeded';
@@ -206,18 +221,21 @@ const authSlice = createSlice({
         state.status = 'succeeded';
         state.info = action.payload.message;
         state.otpPurpose = 'password_reset';
+        state.otpExpiresAt = action.payload.otpExpiresAt;
       })
       .addCase(forgotPassword.rejected, rejected)
       .addCase(resetPassword.pending, pending)
       .addCase(resetPassword.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.info = action.payload.message;
+        state.otpExpiresAt = null;
       })
-      .addCase(resetPassword.rejected, rejected)
+      .addCase(resetPassword.rejected, otpRejected)
       .addCase(resendOtp.pending, pending)
       .addCase(resendOtp.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.info = action.payload.message;
+        state.otpExpiresAt = action.payload.otpExpiresAt;
       })
       .addCase(resendOtp.rejected, rejected)
       .addCase(fetchCurrentUser.fulfilled, (state, action) => {

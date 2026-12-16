@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AuthLayout from '../components/auth/AuthLayout';
-import { OTP_EXPIRY_MINUTES, OTP_LENGTH } from '../constants/auth';
+import { OTP_EXPIRY_SECONDS, OTP_LENGTH } from '../constants/auth';
 import {
   clearAuthMessages,
   forgotPassword,
@@ -37,7 +37,7 @@ function ForgotPasswordPage() {
   return (
     <AuthLayout
       title="Forgot password"
-      subtitle={`We will email a ${OTP_LENGTH}-digit OTP that expires in ${OTP_EXPIRY_MINUTES} minutes.`}
+      subtitle={`We will email a ${OTP_LENGTH}-digit OTP that expires in ${OTP_EXPIRY_SECONDS} seconds.`}
     >
       <Alert type="error" message={error} />
       <Alert type="success" message={info} />

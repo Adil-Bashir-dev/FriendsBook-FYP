@@ -16,6 +16,7 @@ import {
   MS_PER_MINUTE,
   OTP_EXPIRY_MS,
   OTP_LENGTH,
+  OTP_RECORD_GRACE_MS,
 } from '../../common/constants/auth.constants';
 import {
   isStrongPassword,
@@ -360,24 +361,33 @@ export class AuthService {
     const min = 10 ** (OTP_LENGTH - 1);
     const max = 10 ** OTP_LENGTH;
     const code = randomInt(min, max).toString();
-    const expiresInMs = this.getOtpExpiryMs();
-    const expiresAt = new Date(Date.now() + expiresInMs);
 
     await this.otpModel.deleteMany({
       email: params.email,
       purpose: params.purpose,
     });
 
-    await this.otpModel.create({
+    const otpDoc = await this.otpModel.create({
       email: params.email,
       code,
       purpose: params.purpose,
-      expiresAt,
+      expiresAt: this.newOtpRecordExpiry(),
       fullName: params.fullName,
       passwordHash: params.passwordHash,
     });
 
     await this.mailService.sendOtpEmail(params.email, code, params.purpose);
+
+    // The validity period starts once the code is on its way, not while it is being sent.
+    await this.otpModel.updateOne(
+      { _id: otpDoc._id },
+      { $set: { expiresAt: this.newOtpRecordExpiry() } },
+    );
+  }
+
+  /** When MongoDB may delete the record: the end of the code's validity plus the grace period. */
+  private newOtpRecordExpiry() {
+    return new Date(Date.now() + this.getOtpExpiryMs() + OTP_RECORD_GRACE_MS);
   }
 
   private async getValidOtp(email: string, code: string, purpose: OtpPurpose) {
@@ -390,8 +400,8 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired OTP');
     }
 
-    if (otpDoc.expiresAt.getTime() < Date.now()) {
-      await this.otpModel.deleteOne({ _id: otpDoc._id });
+    // The record stays so that a new code can still be requested for a pending registration.
+    if (otpDoc.expiresAt.getTime() - OTP_RECORD_GRACE_MS <= Date.now()) {
       throw new BadRequestException('OTP expired. Please request a new one.');
     }
 

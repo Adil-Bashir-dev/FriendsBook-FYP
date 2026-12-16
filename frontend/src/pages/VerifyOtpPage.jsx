@@ -3,19 +3,22 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AuthLayout from '../components/auth/AuthLayout';
-import { OTP_EXPIRY_MINUTES, OTP_LENGTH } from '../constants/auth';
+import OtpCountdown from '../components/auth/OtpCountdown';
+import { OTP_EXPIRY_SECONDS, OTP_LENGTH } from '../constants/auth';
 import {
   clearAuthMessages,
   resendOtp,
   verifyOtp,
 } from '../features/auth/authSlice';
+import { useOtpCountdown } from '../utils/useOtpCountdown';
 
 function VerifyOtpPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { status, resendStatus, error, info, pendingEmail } = useSelector(
+  const { status, resendStatus, error, info, pendingEmail, otpExpiresAt } = useSelector(
     (state) => state.auth,
   );
+  const secondsLeft = useOtpCountdown(otpExpiresAt);
   const [otp, setOtp] = useState('');
   const resending = resendStatus === 'loading';
 
@@ -48,7 +51,7 @@ function VerifyOtpPage() {
       title="Verify email"
       subtitle={
         pendingEmail
-          ? `Enter the ${OTP_LENGTH}-digit OTP sent to ${pendingEmail}. OTP expires in ${OTP_EXPIRY_MINUTES} minutes.`
+          ? `Enter the ${OTP_LENGTH}-digit OTP sent to ${pendingEmail}. OTP expires in ${OTP_EXPIRY_SECONDS} seconds.`
           : 'Start from the registration page to receive an OTP.'
       }
     >
@@ -75,9 +78,10 @@ function VerifyOtpPage() {
             placeholder="••••••"
             required
           />
+          <OtpCountdown secondsLeft={secondsLeft} />
           <button
             type="submit"
-            disabled={status === 'loading' || otp.length !== OTP_LENGTH}
+            disabled={status === 'loading' || otp.length !== OTP_LENGTH || secondsLeft === 0}
             className="w-full rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
           >
             {status === 'loading' ? 'Verifying…' : 'Verify OTP'}

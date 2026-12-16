@@ -1,3 +1,3 @@
-/** Must match backend OTP_EXPIRY_MINUTES / OTP_EXPIRY_MS (10 minutes). */
-export const OTP_EXPIRY_MINUTES = 10;
+/** For texts only; must match backend OTP_EXPIRY_SECONDS. The countdown uses the server's answer. */
+export const OTP_EXPIRY_SECONDS = 60;
 export const OTP_LENGTH = 6;

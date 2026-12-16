@@ -1,40 +1,78 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as nodemailer from 'nodemailer';
-import { OTP_EXPIRY_MINUTES } from '../../common/constants/auth.constants';
+import { OTP_EXPIRY_SECONDS } from '../../common/constants/auth.constants';
+
+const BREVO_SEND_URL = 'https://api.brevo.com/v3/smtp/email';
+const REQUEST_TIMEOUT_MS = 20000;
+
+type OutgoingEmail = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+};
 
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private readonly transporter: nodemailer.Transporter | null;
+  private readonly apiKey: string;
 
   constructor(private readonly configService: ConfigService) {
-    const host = this.configService.get<string>('mail.host')?.trim();
-    const user = this.configService.get<string>('mail.user')?.trim();
-    const pass = this.configService.get<string>('mail.pass')?.trim();
-
-    if (host && user && pass) {
-      this.transporter = nodemailer.createTransport({
-        host,
-        port: this.configService.get<number>('mail.port') ?? 587,
-        secure: false,
-        auth: { user, pass },
-      });
-    } else {
-      this.transporter = null;
+    this.apiKey =
+      this.configService.get<string>('mail.brevoApiKey')?.trim() ?? '';
+    if (!this.apiKey) {
       this.logger.warn(
-        'SMTP is not fully configured. OTP emails will be logged locally instead of sent.',
+        'BREVO_API_KEY is not set. OTP emails will be logged locally instead of sent.',
+      );
+    }
+  }
+
+  /** The only place an email leaves the app. Throws when Brevo does not accept it. */
+  private async deliver(email: OutgoingEmail): Promise<void> {
+    const from = parseAddress(this.configService.get<string>('mail.from'));
+    let response: Response;
+    try {
+      response = await fetch(BREVO_SEND_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'api-key': this.apiKey,
+        },
+        body: JSON.stringify({
+          sender: from,
+          // Brevo may replace a free-mail sender address; replies must still reach ours.
+          replyTo: from,
+          to: [{ email: email.to }],
+          subject: email.subject,
+          textContent: email.text,
+          // Brevo requires HTML, so a text-only email is also sent as the same words in HTML.
+          htmlContent: email.html ?? textAsHtml(email.text),
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw new Error(
+        `Brevo could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!response.ok) {
+      const data = (await response.json().catch(() => ({}))) as {
+        code?: string;
+        message?: string;
+      };
+      throw new Error(
+        `Brevo rejected the email: HTTP ${response.status} ${data.code ?? ''} ${data.message ?? ''}`.trim(),
       );
     }
   }
 
   async sendOtpEmail(to: string, otp: string, purpose: string): Promise<void> {
-    const from = this.configService.get<string>('mail.from');
     const subject =
       purpose === 'password_reset'
         ? 'FriendsBook - Password Reset OTP'
         : 'FriendsBook - Email Verification OTP';
-    const body = `Your FriendsBook OTP is: ${otp}\n\nThis code expires in ${OTP_EXPIRY_MINUTES} minutes. If you did not request it, you can ignore this email.`;
+    const body = `Your FriendsBook OTP is: ${otp}\n\nThis code expires in ${OTP_EXPIRY_SECONDS} seconds. If you did not request it, you can ignore this email.`;
     const heading =
       purpose === 'password_reset'
         ? 'Reset your password'
@@ -44,17 +82,16 @@ export class MailService {
         ? 'Use this code to reset your FriendsBook password.'
         : 'Use this code to verify your FriendsBook email.';
 
-    if (!this.transporter) {
+    if (!this.apiKey) {
       this.logger.warn(
-        `SMTP not configured. Dev OTP for ${to} (${purpose}): [OTP redacted from persistent logs — check server console once]`,
+        `Brevo not configured. Dev OTP for ${to} (${purpose}): [OTP redacted from persistent logs — check server console once]`,
       );
-      // Local/dev fallback only — do not use in production without SMTP.
+      // Local/dev fallback only — do not use in production without BREVO_API_KEY.
       this.logger.log(`DEV_OTP purpose=${purpose} email=${to} code=${otp}`);
       return;
     }
 
-    await this.transporter.sendMail({
-      from,
+    await this.deliver({
       to,
       subject,
       text: body,
@@ -63,17 +100,15 @@ export class MailService {
   }
 
   async sendWelcomeEmail(to: string, fullName: string): Promise<void> {
-    const from = this.configService.get<string>('mail.from');
     const subject = 'Welcome to FriendsBook';
     const body = `Hi ${fullName},\n\nYour FriendsBook account has been created successfully.\n\nYou can now log in and start connecting.`;
 
-    if (!this.transporter) {
-      this.logger.log(`Welcome email skipped (SMTP not configured) for ${to}`);
+    if (!this.apiKey) {
+      this.logger.log(`Welcome email skipped (Brevo not configured) for ${to}`);
       return;
     }
 
-    await this.transporter.sendMail({
-      from,
+    await this.deliver({
       to,
       subject,
       text: body,
@@ -82,19 +117,18 @@ export class MailService {
 
   /**
    * Community Guidelines notice after a moderation enforcement action.
-   * Returns false when SMTP is not configured (nothing was sent); throws if sending fails.
+   * Returns false when Brevo is not configured (nothing was sent); throws if sending fails.
    */
   async sendModerationNoticeEmail(
     to: string,
     notice: ModerationNotice,
   ): Promise<boolean> {
-    if (!this.transporter) {
-      this.logger.warn('Moderation notice not sent: SMTP is not configured.');
+    if (!this.apiKey) {
+      this.logger.warn('Moderation notice not sent: Brevo is not configured.');
       return false;
     }
     const from = this.configService.get<string>('mail.from');
-    await this.transporter.sendMail({
-      from,
+    await this.deliver({
       to,
       subject:
         'Important: Community Guidelines Violation — FriendsBook Account Notice',
@@ -114,6 +148,18 @@ export type ModerationNotice = {
   contentRemoved: boolean;
   accountSuspended: boolean;
 };
+
+/** Splits MAIL_FROM ("Name <address>" or just an address) into the parts Brevo expects. */
+function parseAddress(value = '') {
+  const match = /^(.*)<([^<>]+)>\s*$/.exec(value.trim());
+  const name = match?.[1].trim().replace(/^"(.*)"$/, '$1');
+  const email = (match?.[2] ?? value).trim();
+  return name ? { name, email } : { email };
+}
+
+function textAsHtml(text: string) {
+  return `<p>${escapeHtml(text).replace(/\n/g, '<br>')}</p>`;
+}
 
 function escapeHtml(value: string) {
   return value
@@ -249,7 +295,7 @@ function otpEmailHtml(params: { heading: string; intro: string; otp: string }) {
           </tr>
           <tr>
             <td style="padding:16px 24px 28px;font-family:Arial,Helvetica,sans-serif;">
-              <p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#334155;">This code expires in ${OTP_EXPIRY_MINUTES} minutes.</p>
+              <p style="margin:0 0 8px;font-size:14px;line-height:1.5;color:#334155;">This code expires in ${OTP_EXPIRY_SECONDS} seconds.</p>
               <p style="margin:0;font-size:13px;line-height:1.5;color:#64748b;">If you did not request this code, you can ignore this email. Do not share it with anyone.</p>
             </td>
           </tr>

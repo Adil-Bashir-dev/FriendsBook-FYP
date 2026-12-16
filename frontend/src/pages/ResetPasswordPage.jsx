@@ -3,19 +3,22 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import AuthLayout from '../components/auth/AuthLayout';
+import OtpCountdown from '../components/auth/OtpCountdown';
 import { OTP_LENGTH } from '../constants/auth';
 import {
   clearAuthMessages,
   resendOtp,
   resetPassword,
 } from '../features/auth/authSlice';
+import { useOtpCountdown } from '../utils/useOtpCountdown';
 
 function ResetPasswordPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { status, resendStatus, error, info, pendingEmail } = useSelector(
+  const { status, resendStatus, error, info, pendingEmail, otpExpiresAt } = useSelector(
     (state) => state.auth,
   );
+  const secondsLeft = useOtpCountdown(otpExpiresAt);
   const [form, setForm] = useState({
     otp: '',
     newPassword: '',
@@ -97,6 +100,7 @@ function ResetPasswordPage() {
             placeholder="••••••"
             required
           />
+          <OtpCountdown secondsLeft={secondsLeft} />
           <input
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             type="password"
@@ -117,7 +121,7 @@ function ResetPasswordPage() {
           />
           <button
             type="submit"
-            disabled={status === 'loading'}
+            disabled={status === 'loading' || secondsLeft === 0}
             className="w-full rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
           >
             {status === 'loading' ? 'Updating…' : 'Update password'}
