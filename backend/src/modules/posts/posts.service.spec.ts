@@ -34,10 +34,7 @@ describe('PostsService', () => {
     attachContentId: jest.Mock;
     rescanReportedPost: jest.Mock;
   };
-  let notificationsService: {
-    createNotification: jest.Mock;
-    alreadySent: jest.Mock;
-  };
+  let notificationsService: { createNotification: jest.Mock };
   let notificationsGateway: { emitToUsers: jest.Mock };
   let categorizationService: { kick: jest.Mock };
   let friendsService: {
@@ -52,20 +49,27 @@ describe('PostsService', () => {
       create: jest.fn(),
       findById: jest.fn(),
       find: jest.fn(),
-      findOneAndUpdate: jest.fn().mockImplementation((_filter, update) => ({
+      findOneAndUpdate: jest.fn().mockImplementation((filter, update) => ({
         exec: async () => {
           const doc = await postModel.findById().exec();
           if (!doc) return null;
-          const gone = update.$pull?.likes;
-          if (gone) {
-            if (!doc.likes.some((id) => id.equals(gone))) return null;
-            doc.likes = doc.likes.filter((id) => !id.equals(gone));
-            return doc;
+          // Same rules as MongoDB for the operators the service uses.
+          const has = (field: string, id: Types.ObjectId) =>
+            (doc[field] ?? []).some((item: Types.ObjectId) => item.equals(id));
+          const target = Object.keys(update.$addToSet ?? {})[0];
+          const matches = target
+            ? !has(target, filter[target].$ne)
+            : filter.$or.some((rule: Record<string, Types.ObjectId>) =>
+                Object.entries(rule).some(([field, id]) => has(field, id)),
+              );
+          if (!matches) return null;
+          for (const [field, id] of Object.entries(update.$pull)) {
+            doc[field] = (doc[field] ?? []).filter(
+              (item: Types.ObjectId) => !item.equals(id as Types.ObjectId),
+            );
           }
-          const uid = update.$addToSet?.likes;
-          if (!uid || doc.likes.some((id) => id.equals(uid))) return null;
-          doc.dislikes = doc.dislikes.filter((id) => !id.equals(uid));
-          doc.likes.push(uid);
+          if (target) doc[target] = [...(doc[target] ?? []), update.$addToSet[target]];
+          doc.reactionVersion = (doc.reactionVersion ?? 0) + update.$inc.reactionVersion;
           return doc;
         },
       })),
@@ -102,7 +106,6 @@ describe('PostsService', () => {
     };
     notificationsService = {
       createNotification: jest.fn(),
-      alreadySent: jest.fn().mockResolvedValue(false),
     };
     notificationsGateway = { emitToUsers: jest.fn() };
     categorizationService = { kick: jest.fn() };
@@ -202,66 +205,135 @@ describe('PostsService', () => {
     };
     postModel.findById.mockReturnValue({ exec: jest.fn().mockResolvedValue(doc) });
 
-    await service.likePost(otherId, postId);
+    await service.reactToPost(otherId, postId, 'like');
     expect(doc.likes.map(String)).toContain(otherId);
     expect(doc.dislikes.map(String)).not.toContain(otherId);
     expect(notificationsService.createNotification).toHaveBeenCalled();
 
     notificationsService.createNotification.mockClear();
-    await service.likePost(otherId, postId);
+    await service.reactToPost(otherId, postId, 'like');
     expect(doc.likes.filter((id) => String(id) === otherId)).toHaveLength(1);
     expect(notificationsService.createNotification).not.toHaveBeenCalled();
 
     notificationsService.createNotification.mockClear();
-    await expect(service.likePost(userId, postId)).rejects.toBeInstanceOf(
+    await expect(service.reactToPost(userId, postId, 'love')).rejects.toBeInstanceOf(
       BadRequestException,
     );
     expect(doc.likes.map(String)).not.toContain(userId);
     expect(notificationsService.createNotification).not.toHaveBeenCalled();
   });
 
-  describe('unliking', () => {
-    const likedPost = (over = {}) => ({
-      _id: new Types.ObjectId(postId),
-      authorId: new Types.ObjectId(userId),
-      content: 'Hi',
-      mediaUrls: [],
-      mediaType: PostMediaType.NONE,
-      likes: [new Types.ObjectId(otherId)] as Types.ObjectId[],
-      dislikes: [] as Types.ObjectId[],
-      commentCount: 0,
-      isDeleted: false,
-      status: PostStatus.PUBLISHED,
-      ...over,
+  describe('reactions', () => {
+    const thirdId = new Types.ObjectId().toString();
+    /** An older post: it has no loves, smiles or reactionVersion yet. */
+    const usePost = () => {
+      const doc: Record<string, unknown> = {
+        _id: new Types.ObjectId(postId),
+        authorId: new Types.ObjectId(userId),
+        likes: [],
+        dislikes: [],
+        commentCount: 0,
+        isDeleted: false,
+        status: PostStatus.PUBLISHED,
+      };
+      postModel.findById.mockReturnValue({ exec: async () => doc });
+      usersService.findById.mockResolvedValue({
+        _id: new Types.ObjectId(otherId),
+        fullName: 'Adil',
+      });
+      return doc;
+    };
+    const notices = () =>
+      notificationsService.createNotification.mock.calls.map(([n]) => [
+        n.recipientId,
+        n.reaction,
+        n.message,
+      ]);
+    const events = () =>
+      notificationsGateway.emitToUsers.mock.calls
+        .filter(([, event]) => event === 'reaction:update')
+        .map(([, , payload]) => payload);
+
+    it.each([
+      ['like', 'Adil liked your post 👍'],
+      ['love', 'Adil loved your post ❤️'],
+      ['smile', 'Adil reacted to your post 😁'],
+    ] as const)('saves %s and tells the owner which it was', async (type, message) => {
+      usePost();
+      const { post } = await service.reactToPost(otherId, postId, type);
+      expect(post).toMatchObject({ viewerReaction: type, reactionCount: 1 });
+      expect(notices()).toEqual([[userId, type, message]]);
+      expect(events()).toEqual([
+        expect.objectContaining({
+          reactedBy: otherId,
+          reaction: type,
+          authorId: userId,
+          reactionCount: 1,
+          reactionVersion: 1,
+        }),
+      ]);
     });
 
-    it('takes the like back and tells the audience once', async () => {
-      const doc = likedPost();
-      postModel.findById.mockReturnValue({ exec: async () => doc });
+    it('removes quietly and notifies again when the reaction comes back', async () => {
+      usePost();
+      await service.reactToPost(otherId, postId, 'love');
+      const { post } = await service.removeReaction(otherId, postId);
+      expect(post).toMatchObject({ viewerReaction: null, reactionCount: 0 });
+      expect(notices()).toHaveLength(1);
+      expect(events()[1]).not.toHaveProperty('reactedBy');
 
-      const result = await service.unlikePost(otherId, postId);
-      expect(result.post).toMatchObject({ likeCount: 0, viewerReaction: null });
-      expect(notificationsGateway.emitToUsers).toHaveBeenCalledWith(
-        expect.anything(),
-        'reaction:update',
-        expect.objectContaining({ postId, likeCount: 0, likes: [] }),
+      await service.removeReaction(otherId, postId);
+      expect(events()).toHaveLength(2);
+
+      await service.reactToPost(otherId, postId, 'love');
+      expect(notices()).toHaveLength(2);
+    });
+
+    it('switches without counting the person twice', async () => {
+      const doc = usePost();
+      await service.reactToPost(otherId, postId, 'like');
+      await service.reactToPost(otherId, postId, 'love');
+      const { post } = await service.reactToPost(otherId, postId, 'smile');
+      expect(post).toMatchObject({
+        viewerReaction: 'smile',
+        reactionCount: 1,
+        likes: [],
+        loves: [],
+        smiles: [otherId],
+      });
+      expect(notices().map(([, type]) => type)).toEqual(['like', 'love', 'smile']);
+
+      await service.dislikePost(otherId, postId);
+      expect(doc.smiles).toEqual([]);
+    });
+
+    it('saves and notifies once when the same request is repeated at the same time', async () => {
+      usePost();
+      const results = await Promise.all(
+        [1, 2, 3, 4].map(() => service.reactToPost(otherId, postId, 'love')),
       );
-
-      notificationsGateway.emitToUsers.mockClear();
-      await service.unlikePost(otherId, postId);
-      expect(notificationsGateway.emitToUsers).not.toHaveBeenCalled();
+      expect(results.every((r) => r.post.reactionCount === 1)).toBe(true);
+      expect(notices()).toHaveLength(1);
+      expect(events()).toHaveLength(1);
     });
 
-    it('does not notify the owner again when the like comes back', async () => {
-      const doc = likedPost({ likes: [] });
-      postModel.findById.mockReturnValue({ exec: async () => doc });
-      await service.likePost(otherId, postId);
-      await service.unlikePost(otherId, postId);
-      notificationsService.alreadySent.mockResolvedValue(true);
-      await service.likePost(otherId, postId);
+    it('keeps the reactions of different people apart', async () => {
+      const doc = usePost();
+      await service.reactToPost(otherId, postId, 'like');
+      const { post } = await service.reactToPost(thirdId, postId, 'love');
+      expect(post).toMatchObject({ reactionCount: 2, viewerReaction: 'love' });
 
-      expect(doc.likes.map(String)).toEqual([otherId]);
-      expect(notificationsService.createNotification).toHaveBeenCalledTimes(1);
+      usersService.findByIds.mockResolvedValue(
+        [otherId, thirdId].map((id) => ({ _id: new Types.ObjectId(id) })),
+      );
+      const { users } = await service.listLikers(userId, postId);
+      expect(users.map((u) => [u.id, u.reaction])).toEqual([
+        [otherId, 'like'],
+        [thirdId, 'love'],
+      ]);
+
+      await service.removeReaction(otherId, postId);
+      expect((doc.loves as unknown[]).map(String)).toEqual([thirdId]);
     });
   });
 
@@ -307,8 +379,8 @@ describe('PostsService', () => {
     friendsService.assertCanViewProfile.mockRejectedValue(new ForbiddenException());
     for (const attempt of [
       () => service.getPost(userId, postId),
-      () => service.likePost(userId, postId),
-      () => service.unlikePost(userId, postId),
+      () => service.reactToPost(userId, postId, 'love'),
+      () => service.removeReaction(userId, postId),
       () => service.dislikePost(userId, postId),
       () => service.listComments(userId, postId),
       () => service.addComment(userId, postId, 'hi'),

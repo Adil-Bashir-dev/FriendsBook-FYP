@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import type { ReactionType } from '../../common/constants/reaction.constants';
 import {
   FriendRequest,
   FriendRequestDocument,
@@ -31,6 +32,7 @@ export type CreateNotificationInput = {
   type: NotificationType | `${NotificationType}`;
   referenceId?: string;
   contextId?: string;
+  reaction?: ReactionType;
   message: string;
 };
 
@@ -73,6 +75,7 @@ export class NotificationsService {
         input.contextId && Types.ObjectId.isValid(input.contextId)
           ? new Types.ObjectId(input.contextId)
           : undefined,
+      reaction: input.reaction,
       message: input.message,
       isRead: false,
       isHandled: false,
@@ -84,24 +87,6 @@ export class NotificationsService {
       : dto;
     this.notificationsGateway.emitNotificationNew(input.recipientId, payload);
     return payload;
-  }
-
-  /** Whether the recipient still has this exact notification from this person. */
-  async alreadySent(input: {
-    recipientId: string;
-    actorId: string;
-    type: NotificationType;
-    referenceId: string;
-  }): Promise<boolean> {
-    const found = await this.notificationModel
-      .exists({
-        recipientId: new Types.ObjectId(input.recipientId),
-        actorId: new Types.ObjectId(input.actorId),
-        type: input.type,
-        referenceId: new Types.ObjectId(input.referenceId),
-      })
-      .exec();
-    return Boolean(found);
   }
 
   /**
@@ -389,6 +374,7 @@ export class NotificationsService {
       type: notification.type,
       referenceId: notification.referenceId?.toString() ?? null,
       contextId: notification.contextId?.toString() ?? null,
+      reaction: notification.reaction ?? null,
       message: notification.message,
       isRead: notification.isRead,
       isHandled: Boolean(notification.isHandled),

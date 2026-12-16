@@ -29,6 +29,7 @@ import {
   markStoryNotificationUnavailable,
 } from '../../features/notifications/notificationsSlice';
 import { openLikedStory } from '../../features/stories/storiesSlice';
+import { reactionById } from '../../constants/reactions';
 import ConfirmDialog from '../ConfirmDialog';
 import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
@@ -305,6 +306,7 @@ function NotificationsBell() {
               const createdLabel = formatTimestamp(notification.createdAt);
               const mark = notificationMark(notification.type);
               const MarkIcon = mark.Icon;
+              const reaction = reactionById(notification.reaction);
               return (
                 <li
                   key={notification.id}
@@ -338,7 +340,13 @@ function NotificationsBell() {
                         className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-[color:var(--fb-surface)] shadow-[0_0_0_1px_var(--fb-border)]"
                         style={{ color: mark.tone }}
                       >
-                        <MarkIcon className="h-3 w-3" aria-hidden="true" />
+                        {reaction ? (
+                          <span className="text-[11px] leading-none" aria-hidden="true">
+                            {reaction.emoji}
+                          </span>
+                        ) : (
+                          <MarkIcon className="h-3 w-3" aria-hidden="true" />
+                        )}
                       </span>
                     </span>
                     <span className="min-w-0 flex-1 pt-0.5">

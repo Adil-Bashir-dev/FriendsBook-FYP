@@ -5,6 +5,7 @@ import {
   Get,
   Param,
   Post,
+  Put,
   Req,
   UploadedFiles,
   UseGuards,
@@ -14,6 +15,7 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CreateCommentDto } from './dto/create-comment.dto';
+import { ReactToPostDto } from './dto/react-to-post.dto';
 import { PostsService } from './posts.service';
 
 @Controller('posts')
@@ -80,20 +82,30 @@ export class PostsController {
     return this.postsService.sharePost(req.user.userId, id);
   }
 
+  /** Adds the reaction, or replaces the one this user already has. */
+  @Put(':id/reaction')
+  react(
+    @Req() req: { user: { userId: string } },
+    @Param('id') id: string,
+    @Body() dto: ReactToPostDto,
+  ) {
+    return this.postsService.reactToPost(req.user.userId, id, dto.reaction);
+  }
+
   @Post(':id/like')
   like(
     @Req() req: { user: { userId: string } },
     @Param('id') id: string,
   ) {
-    return this.postsService.likePost(req.user.userId, id);
+    return this.postsService.reactToPost(req.user.userId, id, 'like');
   }
 
-  @Delete(':id/like')
-  unlike(
+  @Delete([':id/reaction', ':id/like'])
+  removeReaction(
     @Req() req: { user: { userId: string } },
     @Param('id') id: string,
   ) {
-    return this.postsService.unlikePost(req.user.userId, id);
+    return this.postsService.removeReaction(req.user.userId, id);
   }
 
   @Post(':id/dislike')

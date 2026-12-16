@@ -41,7 +41,6 @@ import {
   addComment,
   deletePost,
   deleteReel,
-  likePost,
   feedUserUpdated,
   loadAuthorPosts,
   sharePost,
@@ -90,7 +89,6 @@ function UserProfilePage() {
   );
   const currentUserId = useSelector((state) => state.auth.user?.id);
   const [commentDrafts, setCommentDrafts] = useState({});
-  const [likePendingId, setLikePendingId] = useState(null);
   const [sharePendingId, setSharePendingId] = useState(null);
   const [commentPendingId, setCommentPendingId] = useState(null);
   const [listTab, setListTab] = useState(null);
@@ -846,15 +844,8 @@ function UserProfilePage() {
             onCommentDraft={(postId, value) =>
               setCommentDrafts((prev) => ({ ...prev, [postId]: value }))
             }
-            likePending={likePendingId === post.id}
             sharePending={sharePendingId === post.id}
             commentPending={commentPendingId === post.id}
-            onLike={async (postId) => {
-              setLikePendingId(postId);
-              const result = await dispatch(likePost(postId));
-              setLikePendingId(null);
-              return result;
-            }}
             onShare={async (postId) => {
               setSharePendingId(postId);
               const result = await dispatch(sharePost(postId));

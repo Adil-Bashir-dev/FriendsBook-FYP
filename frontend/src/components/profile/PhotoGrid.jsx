@@ -1,4 +1,4 @@
-import { Heart, Images, MessageCircle } from 'lucide-react';
+import { Images, MessageCircle, SmilePlus } from 'lucide-react';
 import { mediaSrc } from '../../utils/mediaSrc';
 
 /** Image posts as square tiles. Choosing one shows the whole post. */
@@ -29,8 +29,8 @@ function PhotoGrid({ posts, accessToken, onOpen }) {
               className="absolute inset-0 hidden items-center justify-center gap-4 bg-black/50 text-sm font-semibold text-white group-hover:flex group-focus-visible:flex"
             >
               <span className="inline-flex items-center gap-1">
-                <Heart className="h-4 w-4" />
-                {post.likeCount ?? 0}
+                <SmilePlus className="h-4 w-4" />
+                {post.reactionCount ?? 0}
               </span>
               <span className="inline-flex items-center gap-1">
                 <MessageCircle className="h-4 w-4" />

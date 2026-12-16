@@ -169,10 +169,10 @@ export const feedApi = {
   },
   getModerationStatus: (contentId, accessToken) =>
     request(`/moderation/status/${contentId}`, { accessToken }),
-  likePost: (postId, accessToken) =>
-    request(`/posts/${postId}/like`, { method: 'POST', accessToken }),
-  unlikePost: (postId, accessToken) =>
-    request(`/posts/${postId}/like`, { method: 'DELETE', accessToken }),
+  reactToPost: (postId, reaction, accessToken) =>
+    request(`/posts/${postId}/reaction`, { method: 'PUT', body: { reaction }, accessToken }),
+  removeReaction: (postId, accessToken) =>
+    request(`/posts/${postId}/reaction`, { method: 'DELETE', accessToken }),
   dislikePost: (postId, accessToken) =>
     request(`/posts/${postId}/dislike`, { method: 'POST', accessToken }),
   deletePost: (postId, accessToken) =>

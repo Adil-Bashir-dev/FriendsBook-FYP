@@ -83,7 +83,7 @@ import StoryViewer from '../stories/StoryViewer';
 import SuspensionDialog from './SuspensionDialog';
 import ThemeToggle from '../theme/ThemeToggle';
 import ProfileImage from '../ProfileImage';
-import { floatHearts } from '../../utils/floatingHearts';
+import { floatHearts, floatReaction } from '../../utils/floatingHearts';
 import { nameInitials } from '../../utils/nameInitials';
 
 const SECTIONS = [
@@ -140,7 +140,7 @@ function AppShell({ children }) {
       onFeedNew: (payload) => dispatch(feedItemReceived(payload)),
       onReactionUpdate: (payload) => {
         dispatch(reactionUpdated({ ...payload, currentUserId: user?.id }));
-        if (payload?.likedBy && payload.authorId === user?.id) floatHearts();
+        if (payload?.reactedBy && payload.authorId === user?.id) floatReaction(payload.reaction);
       },
       onFeedPostDeleted: (payload) => dispatch(postDeleted(payload)),
       onFeedComment: (payload) => dispatch(commentReceived(payload)),

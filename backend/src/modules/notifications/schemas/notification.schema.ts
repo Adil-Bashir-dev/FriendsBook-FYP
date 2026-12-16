@@ -1,5 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import {
+  REACTION_TYPES,
+  type ReactionType,
+} from '../../../common/constants/reaction.constants';
 
 export type NotificationDocument = HydratedDocument<Notification>;
 
@@ -37,6 +41,10 @@ export class Notification {
   /** Optional related id, such as the comment that produced this notification. */
   @Prop({ type: Types.ObjectId, required: false })
   contextId?: Types.ObjectId;
+
+  /** Which reaction a post received. Absent on older likes and on story likes. */
+  @Prop({ type: String, enum: REACTION_TYPES, required: false })
+  reaction?: ReactionType;
 
   @Prop({ required: true })
   message!: string;

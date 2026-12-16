@@ -48,7 +48,17 @@ export class Post {
   likes!: Types.ObjectId[];
 
   @Prop({ type: [{ type: Types.ObjectId, ref: 'User' }], default: [] })
+  loves!: Types.ObjectId[];
+
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'User' }], default: [] })
+  smiles!: Types.ObjectId[];
+
+  @Prop({ type: [{ type: Types.ObjectId, ref: 'User' }], default: [] })
   dislikes!: Types.ObjectId[];
+
+  /** Goes up with every reaction change, so clients can ignore updates that arrive late. */
+  @Prop({ required: false, default: 0 })
+  reactionVersion!: number;
 
   @Prop({ required: true, default: 0 })
   commentCount!: number;

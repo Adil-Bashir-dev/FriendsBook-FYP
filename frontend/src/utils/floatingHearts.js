@@ -1,3 +1,5 @@
+import { reactionById } from '../constants/reactions';
+
 const HEARTS = 32;
 const MAX_BURSTS = 3;
 const COLORS = ['#f43f5e', '#ff2d55', '#ec4899', '#fb7185', '#d946ef', '#ff5e7e'];
@@ -7,10 +9,12 @@ const HEART_PATH =
 const between = (min, max) => min + Math.random() * (max - min);
 
 /**
- * Floats hearts up the whole screen. They sit above the page but never take a click,
+ * Floats a reaction up the whole screen: hearts for love, otherwise its emoji. They sit above the page but never take a click,
  * and remove themselves. Nothing plays for people who prefer less motion.
  */
-export function floatHearts() {
+export function floatReaction(reaction) {
+  const emoji = reaction === 'love' ? null : reactionById(reaction)?.emoji;
+  if (reaction !== 'love' && !emoji) return;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   // Many likes at once must not slow the page down.
   if (document.querySelectorAll('.fb-hearts').length >= MAX_BURSTS) return;
@@ -31,6 +35,12 @@ export function floatHearts() {
     heart.style.animationDelay = `${delay}ms`;
     heart.style.setProperty('--sway', `${between(-70, 70)}px`);
     heart.style.setProperty('--tilt', `${between(-30, 30)}deg`);
+    if (emoji) {
+      heart.textContent = emoji;
+      heart.style.fontSize = `${size}px`;
+      layer.append(heart);
+      continue;
+    }
     heart.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="${
       COLORS[i % COLORS.length]
     }"><path d="${HEART_PATH}"/></svg>`;
@@ -39,3 +49,6 @@ export function floatHearts() {
   document.body.append(layer);
   window.setTimeout(() => layer.remove(), longest + 100);
 }
+
+/** Reels have a single heart. */
+export const floatHearts = () => floatReaction('love');

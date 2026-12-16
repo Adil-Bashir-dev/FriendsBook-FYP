@@ -1,7 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
-  Heart,
+  SmilePlus,
   MessageCircle,
   MoreVertical,
   Share2,
@@ -15,7 +15,7 @@ import {
   loadComments,
   loadPostLikers,
   loadPostSharers,
-  unlikePost,
+  reactToPost,
 } from '../../features/feed/feedSlice';
 import { openAuthorStory } from '../../features/stories/storiesSlice';
 import { StoryAvatarRing } from '../stories/StoriesBar';
@@ -23,8 +23,10 @@ import EmptyState from '../ui/EmptyState';
 import { RowSkeleton } from '../ui/Skeleton';
 import AutoPlayVideo from './AutoPlayVideo';
 import CommentPreview from './CommentPreview';
-import LikeButton from './LikeButton';
+import { ReactionBar, ReactionChoices } from './Reactions';
 import Alert from '../auth/Alert';
+import { reactionById } from '../../constants/reactions';
+import { floatReaction } from '../../utils/floatingHearts';
 import { mediaSrc } from '../../utils/mediaSrc';
 import ProfileImage from '../ProfileImage';
 import { nameInitials } from '../../utils/nameInitials';
@@ -215,13 +217,11 @@ function PostCard({
   comments,
   commentDraft,
   onCommentDraft,
-  likePending,
   sharePending,
   commentPending,
   highlightCommentId,
   initialPanel = null,
   startWithComments = false,
-  onLike,
   onShare,
   onDelete,
   onAddComment,
@@ -235,7 +235,8 @@ function PostCard({
   );
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState(null);
-  const [unliking, setUnliking] = useState(false);
+  /** The reaction being saved: null while removing it, undefined when idle. */
+  const [reacting, setReacting] = useState(undefined);
   const accessToken = useSelector((state) => state.auth.accessToken);
   const likers = useSelector((state) =>
     post?.id ? state.feed.likersByPost[post.id] : null,
@@ -258,7 +259,7 @@ function PostCard({
     if (panel === 'comments') dispatch(loadComments(post.id));
     if (panel === 'likes') dispatch(loadPostLikers(post.id));
     if (panel === 'shares') dispatch(loadPostSharers(post.id));
-  }, [panel, post?.id, post?.likeCount, post?.shareCount, post?.commentCount, dispatch]);
+  }, [panel, post?.id, post?.reactionVersion, post?.shareCount, post?.commentCount, dispatch]);
 
   useEffect(() => {
     if (!panel) return undefined;
@@ -303,6 +304,15 @@ function PostCard({
     }
   }
 
+  async function react(reaction) {
+    if (reacting !== undefined) return;
+    setReacting(reaction);
+    const result = await dispatch(reactToPost({ postId: post.id, reaction }));
+    setReacting(undefined);
+    if (reaction && reactToPost.fulfilled.match(result)) floatReaction(reaction);
+    showActionResult(result, 'Reaction saved.', 'Failed to save your reaction');
+  }
+
   async function onAuthorAvatar(authorId) {
     if (!authorId || avatarClickRef.current) return;
     avatarClickRef.current = true;
@@ -317,7 +327,6 @@ function PostCard({
 
   if (!post) return null;
   const isOwner = post.authorId === currentUserId;
-  const liked = post.viewerReaction === 'like';
   const authorName = post.author?.fullName || 'User';
 
   return (
@@ -414,22 +423,13 @@ function PostCard({
         />
       ) : null}
 
-      <div className="relative z-10 mt-4 flex items-center gap-6 text-sm text-slate-700">
-        <LikeButton
-          liked={liked}
-          count={post.likeCount ?? 0}
-          pending={likePending || unliking}
-          canLike={!isOwner}
-          onShowLikes={() => setPanel('likes')}
-          onLike={async () => {
-            showActionResult(await onLike(post.id), 'Post liked.', 'Failed to like post');
-          }}
-          onUnlike={async () => {
-            setUnliking(true);
-            const result = await dispatch(unlikePost(post.id));
-            setUnliking(false);
-            showActionResult(result, 'Like removed.', 'Failed to remove your like');
-          }}
+      <div className="relative z-10 mt-4 flex items-center gap-6 has-[[data-reaction-picker]]:z-30 text-sm text-slate-700">
+        <ReactionBar
+          post={post}
+          canReact={!isOwner}
+          pending={reacting}
+          onReact={react}
+          onShowPeople={() => setPanel('likes')}
         />
         <button
           type="button"
@@ -476,10 +476,10 @@ function PostCard({
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                {panel === 'likes' ? <Heart className="h-4 w-4 fill-rose-500 text-rose-500" /> : null}
+                {panel === 'likes' ? <SmilePlus className="h-4 w-4" /> : null}
                 {panel === 'comments' ? <MessageCircle className="h-4 w-4" /> : null}
                 {panel === 'shares' ? <Share2 className="h-4 w-4" /> : null}
-                {panel === 'likes' ? 'Likes' : panel === 'comments' ? 'Comments' : 'Shares'}
+                {panel === 'likes' ? 'Reactions' : panel === 'comments' ? 'Comments' : 'Shares'}
               </h2>
               <button
                 type="button"
@@ -495,12 +495,12 @@ function PostCard({
               <Alert type={notice?.type === 'error' ? 'error' : 'success'} message={notice?.message} />
               {panel === 'likes' ? (
                 likers == null ? (
-                  <RowSkeleton label="Loading likes…" />
+                  <RowSkeleton label="Loading reactions…" />
                 ) : likers.length === 0 ? (
                   <EmptyState
-                    icon={Heart}
-                    title="No likes yet"
-                    text={isOwner ? 'Likes from other people will show up here.' : 'Be the first to like this.'}
+                    icon={SmilePlus}
+                    title="No reactions yet"
+                    text={isOwner ? 'Reactions from other people will show up here.' : 'Be the first to react.'}
                   />
                 ) : (
                   likers.map((person) => (
@@ -511,7 +511,14 @@ function PostCard({
                       onClick={() => setPanel(null)}
                     >
                       <PersonFace user={person} name={person.fullName} />
-                      {person.fullName}
+                      <span className="min-w-0 flex-1 truncate">{person.fullName}</span>
+                      <span
+                        role="img"
+                        aria-label={reactionById(person.reaction)?.label}
+                        className="text-lg"
+                      >
+                        {reactionById(person.reaction)?.emoji}
+                      </span>
                     </Link>
                   ))
                 )
@@ -575,22 +582,14 @@ function PostCard({
               ) : null}
             </div>
 
-            {panel === 'likes' && !isOwner && !liked ? (
-              <button
-                type="button"
-                disabled={likePending}
-                className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
-                onClick={async () => {
-                  showActionResult(
-                    await onLike(post.id),
-                    'Post liked.',
-                    'Failed to like post',
-                  );
-                }}
-              >
-                <Heart className="h-4 w-4" />
-                Like
-              </button>
+            {panel === 'likes' && !isOwner ? (
+              <div className="mt-4 border-t border-slate-200 pt-3">
+                <ReactionChoices
+                  selected={reacting === undefined ? post.viewerReaction : reacting}
+                  disabled={reacting !== undefined}
+                  onPick={react}
+                />
+              </div>
             ) : null}
             {panel === 'shares' && !isOwner && !post.viewerHasShared ? (
               <button

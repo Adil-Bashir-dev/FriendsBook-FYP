@@ -109,7 +109,9 @@ Realtime complement: socket event `notification:new`.
 |--------|----------|------|--------------|
 | POST | `/posts` | Yes | multipart `media` (≤10), fields `content`, `durationSeconds?` |
 | DELETE | `/posts/:id` | Yes | Soft delete (owner) |
-| POST | `/posts/:id/like` | Yes | |
+| PUT | `/posts/:id/reaction` | Yes | `{ reaction: 'like' \| 'love' \| 'smile' }`; adds or switches |
+| DELETE | `/posts/:id/reaction` | Yes | Removes the reaction |
+| POST | `/posts/:id/like` | Yes | Same as reacting with `like` |
 | POST | `/posts/:id/dislike` | Yes | |
 | GET | `/posts/:id/comments` | Yes | |
 | POST | `/posts/:id/comments` | Yes | `{ content }` |

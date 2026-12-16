@@ -14,6 +14,11 @@ import {
   STORY_TEXT_BACKGROUND_COLORS,
 } from '../../common/constants/content.constants';
 import { CategoryStatus } from '../../common/constants/interest.constants';
+import {
+  REACTIONS,
+  REACTION_TYPES,
+  type ReactionType,
+} from '../../common/constants/reaction.constants';
 import { CategorizationService } from '../categorization/categorization.service';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
@@ -31,6 +36,10 @@ import {
   PostMediaType,
   PostStatus,
 } from './schemas/post.schema';
+
+/** Every list a user can be in on a post. They can be in one at a time. */
+const REACTION_FIELDS = ['likes', 'loves', 'smiles', 'dislikes'] as const;
+
 @Injectable()
 export class PostsService {
   constructor(
@@ -275,92 +284,89 @@ export class PostsService {
     return { message: 'Post deleted.' };
   }
 
-  async likePost(userId: string, postId: string) {
+  /** Adds a reaction or switches to another one. Sending the same one again changes nothing. */
+  async reactToPost(userId: string, postId: string, reaction: ReactionType) {
     const post = await this.getPublishedPostOrThrow(postId);
     await this.assertCanViewPost(userId, post);
     if (post.authorId.toString() === userId) {
-      throw new BadRequestException('You cannot like your own post.');
+      throw new BadRequestException('You cannot react to your own post.');
     }
-    const uid = new Types.ObjectId(userId);
-    const liked = post.likes.some((id) => id.equals(uid));
-    if (typeof this.postModel.findOneAndUpdate === 'function') {
-      const updated = await this.postModel
-        .findOneAndUpdate(
-          { _id: post._id, likes: { $ne: uid } },
-          { $addToSet: { likes: uid }, $pull: { dislikes: uid } },
-          { returnDocument: 'after' },
-        )
-        .exec();
-      if (!updated) {
-        return {
-          message: 'Post liked.',
-          post: await this.toPostDto(post, userId),
-        };
-      }
-      await this.notifyPostOwner(updated, userId, NotificationType.LIKE, 'liked');
-      const dto = await this.toPostDto(updated, userId);
-      await this.emitReactionUpdate(updated, dto, userId);
-      return { message: 'Post liked.', post: dto };
+    const { field, notice, done } = REACTIONS[reaction];
+    const updated = await this.changeReaction(post._id, userId, field);
+    if (!updated) {
+      const current = await this.getPublishedPostOrThrow(postId);
+      return { message: done, post: await this.toPostDto(current, userId) };
     }
-    if (liked) {
-      return { message: 'Post liked.', post: await this.toPostDto(post, userId) };
-    }
-    post.dislikes = post.dislikes.filter((id) => !id.equals(uid));
-    post.likes.push(uid);
-    await post.save();
-
-    await this.notifyPostOwner(post, userId, NotificationType.LIKE, 'liked');
-
-    const dto = await this.toPostDto(post, userId);
-    await this.emitReactionUpdate(post, dto, userId);
-    return { message: 'Post liked.', post: dto };
+    await this.notifyPostOwner(updated, userId, NotificationType.LIKE, notice, {
+      reaction,
+    });
+    const dto = await this.toPostDto(updated, userId);
+    await this.emitReactionUpdate(updated, dto, { reactedBy: userId, reaction });
+    return { message: done, post: dto };
   }
 
-  /** Takes a like back. Unliking something that is not liked changes nothing. */
-  async unlikePost(userId: string, postId: string) {
+  /** Takes the reaction back. Without one, nothing changes. */
+  async removeReaction(userId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
     await this.assertCanViewPost(userId, post);
-    const uid = new Types.ObjectId(userId);
-    const updated = await this.postModel
-      .findOneAndUpdate(
-        { _id: post._id, likes: uid },
-        { $pull: { likes: uid } },
-        { returnDocument: 'after' },
-      )
-      .exec();
-    const dto = await this.toPostDto(updated ?? post, userId);
+    const updated = await this.changeReaction(post._id, userId, null);
+    const current = updated ?? (await this.getPublishedPostOrThrow(postId));
+    const dto = await this.toPostDto(current, userId);
     if (updated) await this.emitReactionUpdate(updated, dto);
-    return { message: 'Like removed.', post: dto };
+    return { message: 'Reaction removed.', post: dto };
   }
 
   async dislikePost(userId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
     await this.assertCanViewPost(userId, post);
-    const uid = new Types.ObjectId(userId);
-    const disliked = post.dislikes.some((id) => id.equals(uid));
-    post.likes = post.likes.filter((id) => !id.equals(uid));
-    if (disliked) {
-      post.dislikes = post.dislikes.filter((id) => !id.equals(uid));
-    } else {
-      post.dislikes.push(uid);
-    }
-    await post.save();
-
-    if (!disliked) {
+    const disliked = post.dislikes.some((id) => id.toString() === userId);
+    const updated = await this.changeReaction(
+      post._id,
+      userId,
+      disliked ? null : 'dislikes',
+    );
+    const current = updated ?? (await this.getPublishedPostOrThrow(postId));
+    if (updated && !disliked) {
       await this.notifyPostOwner(
-        post,
+        updated,
         userId,
         NotificationType.DISLIKE,
-        'disliked',
+        'disliked your post.',
       );
     }
 
-    const dto = await this.toPostDto(post, userId);
-    await this.emitReactionUpdate(post, dto);
+    const dto = await this.toPostDto(current, userId);
+    if (updated) await this.emitReactionUpdate(updated, dto);
     return {
       message: disliked ? 'Dislike removed.' : 'Post disliked.',
       post: dto,
     };
+  }
+
+  /**
+   * Moves the user into one list and out of the others in a single atomic step, so concurrent
+   * or repeated requests cannot leave two reactions. Returns null when nothing had to change.
+   */
+  private changeReaction(
+    postId: Types.ObjectId,
+    userId: string,
+    field: (typeof REACTION_FIELDS)[number] | null,
+  ): Promise<PostDocument | null> {
+    const uid = new Types.ObjectId(userId);
+    const others = REACTION_FIELDS.filter((item) => item !== field);
+    return this.postModel
+      .findOneAndUpdate(
+        field
+          ? { _id: postId, [field]: { $ne: uid } }
+          : { _id: postId, $or: others.map((item) => ({ [item]: uid })) },
+        {
+          $pull: Object.fromEntries(others.map((item) => [item, uid])),
+          ...(field ? { $addToSet: { [field]: uid } } : {}),
+          $inc: { reactionVersion: 1 },
+        },
+        { returnDocument: 'after' },
+      )
+      .exec();
   }
 
   async listComments(viewerId: string, postId: string) {
@@ -471,8 +477,8 @@ export class PostsService {
       post,
       userId,
       NotificationType.COMMENT,
-      'commented on',
-      created._id.toString(),
+      'commented on your post.',
+      { contextId: created._id.toString() },
     );
 
     const author = await this.usersService.findById(userId);
@@ -541,7 +547,7 @@ export class PostsService {
       };
     }
 
-    await this.notifyPostOwner(post, userId, NotificationType.SHARE, 'shared');
+    await this.notifyPostOwner(post, userId, NotificationType.SHARE, 'shared your post.');
     const shareDto = await this.toShareDto(share, userId);
     // Sharing never widens who may see a private profile's post.
     const audience = await this.friendsService.filterViewers(
@@ -584,10 +590,19 @@ export class PostsService {
   async listLikers(viewerId: string, postId: string) {
     const post = await this.getPublishedPostOrThrow(postId);
     await this.assertCanViewPost(viewerId, post);
-    const users = await this.usersService.findByIds(
-      post.likes.map((id) => id.toString()),
-    );
-    return { users: users.map((user) => this.usersService.toPublicUser(user)) };
+    const reactionOf = new Map<string, ReactionType>();
+    for (const type of REACTION_TYPES) {
+      for (const id of post[REACTIONS[type].field] ?? []) {
+        reactionOf.set(id.toString(), type);
+      }
+    }
+    const users = await this.usersService.findByIds([...reactionOf.keys()]);
+    return {
+      users: users.map((user) => ({
+        ...this.usersService.toPublicUser(user),
+        reaction: reactionOf.get(user._id.toString()),
+      })),
+    };
   }
 
   async listSharers(viewerId: string, postId: string) {
@@ -640,24 +655,11 @@ export class PostsService {
     post: PostDocument,
     actorId: string,
     type: NotificationType,
-    verb: string,
-    contextId?: string,
+    text: string,
+    extra: { contextId?: string; reaction?: ReactionType } = {},
   ) {
     const ownerId = post.authorId.toString();
     if (ownerId === actorId) return;
-    // Liking, unliking and liking again must not notify the owner each time.
-    if (
-      type === NotificationType.LIKE &&
-      (await this.notificationsService.alreadySent({
-        recipientId: ownerId,
-        actorId,
-        type,
-        referenceId: post._id.toString(),
-      }))
-    ) {
-      return;
-    }
-
     const actor = await this.usersService.findById(actorId);
     const name = actor?.fullName || 'Someone';
     await this.notificationsService.createNotification({
@@ -665,8 +667,8 @@ export class PostsService {
       actorId,
       type,
       referenceId: post._id.toString(),
-      contextId,
-      message: `${name} ${verb} your post.`,
+      ...extra,
+      message: `${name} ${text}`,
     });
   }
 
@@ -687,11 +689,11 @@ export class PostsService {
     };
   }
 
-  /** likedBy is set only for a new like, so the owner's screen can celebrate it. */
+  /** `added` is set only for a new or changed reaction, so the owner's screen can celebrate it. */
   private async emitReactionUpdate(
     post: PostDocument,
     dto: Awaited<ReturnType<PostsService['toPostDto']>>,
-    likedBy?: string,
+    added?: { reactedBy: string; reaction: ReactionType },
   ) {
     const audience = await this.friendsService.getContentAudienceIds(
       post.authorId.toString(),
@@ -704,9 +706,13 @@ export class PostsService {
       dislikeCount: dto.dislikeCount,
       commentCount: dto.commentCount,
       likes: dto.likes,
+      loves: dto.loves,
+      smiles: dto.smiles,
       dislikes: dto.dislikes,
+      reactionCount: dto.reactionCount,
+      reactionVersion: dto.reactionVersion,
       authorId: post.authorId.toString(),
-      likedBy,
+      ...added,
     });
   }
 
@@ -760,7 +766,10 @@ export class PostsService {
   async toPostDto(post: PostDocument, viewerId?: string) {
     const author = await this.usersService.findById(post.authorId.toString());
     const likes = post.likes.map((id) => id.toString());
+    const loves = (post.loves ?? []).map((id) => id.toString());
+    const smiles = (post.smiles ?? []).map((id) => id.toString());
     const dislikes = post.dislikes.map((id) => id.toString());
+    const lists = { like: likes, love: loves, smile: smiles, dislike: dislikes };
     const shareCount = await this.shareModel.countDocuments({ postId: post._id }).exec();
     const viewerHasShared = viewerId
       ? Boolean(
@@ -781,7 +790,11 @@ export class PostsService {
       mediaUrls: post.mediaUrls,
       mediaType: post.mediaType,
       likes,
+      loves,
+      smiles,
       dislikes,
+      reactionCount: likes.length + loves.length + smiles.length,
+      reactionVersion: post.reactionVersion ?? 0,
       likeCount: likes.length,
       dislikeCount: dislikes.length,
       commentCount: post.commentCount,
@@ -793,11 +806,9 @@ export class PostsService {
       categoryStatus: post.categoryStatus ?? CategoryStatus.PENDING,
       isDeleted: post.isDeleted,
       viewerReaction: viewerId
-        ? likes.includes(viewerId)
-          ? 'like'
-          : dislikes.includes(viewerId)
-            ? 'dislike'
-            : null
+        ? ((Object.keys(lists) as (keyof typeof lists)[]).find((type) =>
+            lists[type].includes(viewerId),
+          ) ?? null)
         : null,
       createdAt: post.createdAt,
       updatedAt: post.updatedAt,

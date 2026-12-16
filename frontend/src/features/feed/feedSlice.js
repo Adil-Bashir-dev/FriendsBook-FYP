@@ -64,7 +64,26 @@ function showShare(state, share) {
   if (!found) state.items = [{ itemType: 'share', share }, ...state.items];
 }
 
-function patchStoredPost(state, postId, updater) {
+const REACTION_KEYS = [
+  'likes',
+  'loves',
+  'smiles',
+  'dislikes',
+  'likeCount',
+  'dislikeCount',
+  'reactionCount',
+  'reactionVersion',
+  'viewerReaction',
+];
+
+/** Answers and live events can arrive out of order: never replace reactions with older ones. */
+function keepNewestReactions(current, next) {
+  if ((next.reactionVersion ?? 0) >= (current.reactionVersion ?? 0)) return next;
+  return { ...next, ...Object.fromEntries(REACTION_KEYS.map((key) => [key, current[key]])) };
+}
+
+function patchStoredPost(state, postId, patch) {
+  const updater = (post) => keepNewestReactions(post, patch(post));
   if (state.openedPost?.id === postId) state.openedPost = updater(state.openedPost);
   state.items = state.items.map((item) => {
     if (item.itemType === 'post' && item.post?.id === postId) {
@@ -163,22 +182,15 @@ export const createReel = createAsyncThunk(
   },
 );
 
-export const likePost = createAsyncThunk(
-  'feed/likePost',
-  async (postId, { getState, rejectWithValue }) => {
+/** Adds or switches the viewer's reaction; `reaction: null` takes it back. */
+export const reactToPost = createAsyncThunk(
+  'feed/reactToPost',
+  async ({ postId, reaction }, { getState, rejectWithValue }) => {
     try {
-      return await feedApi.likePost(postId, getToken(getState));
-    } catch (error) {
-      return rejectWithValue(error.message);
-    }
-  },
-);
-
-export const unlikePost = createAsyncThunk(
-  'feed/unlikePost',
-  async (postId, { getState, rejectWithValue }) => {
-    try {
-      return await feedApi.unlikePost(postId, getToken(getState));
+      const token = getToken(getState);
+      return reaction
+        ? await feedApi.reactToPost(postId, reaction, token)
+        : await feedApi.removeReaction(postId, token);
     } catch (error) {
       return rejectWithValue(error.message);
     }
@@ -524,21 +536,28 @@ const feedSlice = createSlice({
       if (!payload?.postId) return;
       patchStoredPost(state, payload.postId, (post) => {
         const likes = payload.likes ?? post.likes;
+        const loves = payload.loves ?? post.loves;
+        const smiles = payload.smiles ?? post.smiles;
         const dislikes = payload.dislikes ?? post.dislikes;
         const currentUserId = payload.currentUserId;
+        const has = (list) => Boolean(list?.includes(currentUserId));
         return {
           ...post,
           likeCount: payload.likeCount,
           dislikeCount: payload.dislikeCount,
           commentCount: payload.commentCount ?? post.commentCount,
+          reactionCount: payload.reactionCount ?? post.reactionCount,
+          reactionVersion: payload.reactionVersion ?? post.reactionVersion,
           likes,
+          loves,
+          smiles,
           dislikes,
           viewerReaction: currentUserId
-            ? likes?.includes(currentUserId)
-              ? 'like'
-              : dislikes?.includes(currentUserId)
-                ? 'dislike'
-                : null
+            ? (has(likes) && 'like') ||
+              (has(loves) && 'love') ||
+              (has(smiles) && 'smile') ||
+              (has(dislikes) && 'dislike') ||
+              null
             : post.viewerReaction,
         };
       });
@@ -719,18 +738,16 @@ const feedSlice = createSlice({
         state.error =
           action.payload?.message || action.payload || 'Failed to create reel';
       })
-      .addCase(likePost.fulfilled, (state, action) => {
+      .addCase(reactToPost.fulfilled, (state, action) => {
         state.error = null;
-        state.info = action.payload?.message || 'Post liked.';
+        if (action.meta.arg.reaction) {
+          state.info = action.payload?.message || 'Reaction added.';
+        }
         const post = action.payload.post;
         if (post) patchStoredPost(state, post.id, () => post);
       })
-      .addCase(likePost.rejected, (state, action) => {
-        state.error = action.payload || 'Failed to like post';
-      })
-      .addCase(unlikePost.fulfilled, (state, action) => {
-        const post = action.payload.post;
-        if (post) patchStoredPost(state, post.id, () => post);
+      .addCase(reactToPost.rejected, (state, action) => {
+        state.error = action.payload || 'Failed to save your reaction';
       })
       .addCase(dislikePost.fulfilled, (state, action) => {
         const post = action.payload.post;

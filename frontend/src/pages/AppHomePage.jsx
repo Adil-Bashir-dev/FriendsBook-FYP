@@ -24,7 +24,6 @@ import {
   deletePost,
   deleteReel,
   ensurePost,
-  likePost,
   loadComments,
   loadFeed,
   loadPostLikers,
@@ -189,7 +188,6 @@ function AppHomePage() {
   const [storyFormError, setStoryFormError] = useState('');
   const [storyColor, setStoryColor] = useState(TEXT_STORY_COLORS[0]);
   const [postFormError, setPostFormError] = useState('');
-  const [likePendingId, setLikePendingId] = useState(null);
   const [sharePendingId, setSharePendingId] = useState(null);
   const [commentPendingId, setCommentPendingId] = useState(null);
   const [focusedUnavailable, setFocusedUnavailable] = useState(false);
@@ -508,17 +506,10 @@ function AppHomePage() {
               onCommentDraft={(postId, value) =>
                 setCommentDrafts((prev) => ({ ...prev, [postId]: value }))
               }
-              likePending={likePendingId === focusedPost.id}
               sharePending={sharePendingId === focusedPost.id}
               commentPending={commentPendingId === focusedPost.id}
               highlightCommentId={focusCommentId}
               initialPanel={focusPanel}
-              onLike={async (postId) => {
-                setLikePendingId(postId);
-                const result = await dispatch(likePost(postId));
-                setLikePendingId(null);
-                return result;
-              }}
               onShare={async (postId) => {
                 setSharePendingId(postId);
                 const result = await dispatch(sharePost(postId));
@@ -920,16 +911,9 @@ function AppHomePage() {
               onCommentDraft={(postId, value) =>
                 setCommentDrafts((prev) => ({ ...prev, [postId]: value }))
               }
-              likePending={likePendingId === post.id}
               sharePending={sharePendingId === post.id}
               commentPending={commentPendingId === post.id}
               highlightCommentId={focusPostId === post.id ? focusCommentId : null}
-              onLike={async (postId) => {
-                setLikePendingId(postId);
-                const result = await dispatch(likePost(postId));
-                setLikePendingId(null);
-                return result;
-              }}
               onShare={async (postId) => {
                 setSharePendingId(postId);
                 const result = await dispatch(sharePost(postId));
