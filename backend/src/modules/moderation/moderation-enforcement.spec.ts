@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { Types } from 'mongoose';
+import { MailDeliveryError } from '../mail/mail.service';
 import { ModerationEnforcementService } from './moderation-enforcement.service';
 import { quarantinePathFor, uploadsRoot } from './media/moderation-media';
 import {
@@ -57,7 +58,10 @@ describe('ModerationEnforcementService', () => {
   const authorId = new Types.ObjectId().toString();
   let violationModel: ReturnType<typeof makeViolationModel>;
   let userModel: any;
-  let mailService: { sendModerationNoticeEmail: jest.Mock };
+  let mailService: {
+    sendModerationNoticeEmail: jest.Mock;
+    getDeliveryState: jest.Mock;
+  };
   let gateway: { emitToUsers: jest.Mock; disconnectUser: jest.Mock };
   let service: ModerationEnforcementService;
 
@@ -77,7 +81,7 @@ describe('ModerationEnforcementService', () => {
   beforeEach(() => {
     violationModel = makeViolationModel();
     userModel = {
-      updateOne: jest.fn(() => ({ exec: async () => ({}) })),
+      updateOne: jest.fn(() => ({ exec: async () => ({ modifiedCount: 1 }) })),
       findById: jest.fn(() => ({
         select: () => ({
           lean: async () => ({
@@ -88,7 +92,12 @@ describe('ModerationEnforcementService', () => {
       })),
     };
     mailService = {
-      sendModerationNoticeEmail: jest.fn().mockResolvedValue(true),
+      sendModerationNoticeEmail: jest
+        .fn()
+        .mockResolvedValue({ accepted: true, messageId: '<id-1@brevo>' }),
+      getDeliveryState: jest
+        .fn()
+        .mockResolvedValue({ state: 'delivered', detail: 'delivered' }),
     };
     gateway = { emitToUsers: jest.fn(), disconnectUser: jest.fn() };
     const config = {
@@ -200,7 +209,7 @@ describe('ModerationEnforcementService', () => {
 
   it('records a failed email without undoing the enforcement', async () => {
     mailService.sendModerationNoticeEmail.mockRejectedValue(
-      new Error('SMTP down'),
+      new Error('Brevo down'),
     );
     const violation: any = await service.enforce(base());
     await flush();
@@ -209,6 +218,70 @@ describe('ModerationEnforcementService', () => {
     expect(violationModel.docs[0].emailStatus).toBe(
       ModerationEmailStatus.FAILED,
     );
+  });
+
+  const severe = () =>
+    base({ categories: ['violence'], categoryScores: { violence: 95 } });
+
+  it('does not email again when the account is already suspended', async () => {
+    await service.enforce(severe());
+    userModel.updateOne.mockReturnValue({
+      exec: async () => ({ modifiedCount: 0 }),
+    });
+    await service.enforce(severe());
+    await flush();
+    expect(violationModel.docs).toHaveLength(2);
+    expect(mailService.sendModerationNoticeEmail).toHaveBeenCalledTimes(1);
+    expect(violationModel.docs[1].emailStatus).toBe(
+      ModerationEmailStatus.NOT_REQUIRED,
+    );
+  });
+
+  describe('email retries and delivery', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('retries a temporary failure, then records acceptance and delivery separately', async () => {
+      mailService.sendModerationNoticeEmail.mockRejectedValueOnce(
+        new MailDeliveryError('HTTP 503', true),
+      );
+      await service.enforce(severe());
+      await jest.advanceTimersByTimeAsync(5000);
+      const [doc] = violationModel.docs;
+      expect(mailService.sendModerationNoticeEmail).toHaveBeenCalledTimes(2);
+      expect(doc).toMatchObject({
+        emailStatus: ModerationEmailStatus.SENT,
+        emailMessageId: '<id-1@brevo>',
+      });
+      expect(doc.emailDelivery).toBeUndefined();
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(doc.emailDelivery).toBe('delivered');
+      expect(mailService.sendModerationNoticeEmail).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives up after three attempts', async () => {
+      mailService.sendModerationNoticeEmail.mockRejectedValue(
+        new MailDeliveryError('HTTP 503', true),
+      );
+      await service.enforce(severe());
+      await jest.advanceTimersByTimeAsync(120000);
+      expect(mailService.sendModerationNoticeEmail).toHaveBeenCalledTimes(3);
+      expect(violationModel.docs[0].emailStatus).toBe(
+        ModerationEmailStatus.FAILED,
+      );
+    });
+
+    it('does not retry a permanent failure such as a wrong key or address', async () => {
+      mailService.sendModerationNoticeEmail.mockRejectedValue(
+        new MailDeliveryError('HTTP 401', false),
+      );
+      await service.enforce(severe());
+      await jest.advanceTimersByTimeAsync(120000);
+      expect(mailService.sendModerationNoticeEmail).toHaveBeenCalledTimes(1);
+      expect(violationModel.docs[0].emailStatus).toBe(
+        ModerationEmailStatus.FAILED,
+      );
+    });
   });
 
   it('moves rejected media out of the public uploads folder', async () => {

@@ -25,7 +25,11 @@ describe('MailService (Brevo)', () => {
   };
 
   beforeEach(() => {
-    fetchMock = jest.fn().mockResolvedValue({ ok: true, status: 201 });
+    fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      json: () => Promise.resolve({ messageId: '<id-1@brevo>' }),
+    });
     global.fetch = fetchMock;
   });
 
@@ -100,7 +104,71 @@ describe('MailService (Brevo)', () => {
         contentRemoved: true,
         accountSuspended: false,
       }),
-    ).resolves.toBe(false);
+    ).resolves.toEqual({ accepted: false });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  const suspension = {
+    fullName: 'Ali',
+    contentLabel: 'story',
+    categoryLabel: 'Violent content',
+    explanation: 'Content that depicts or encourages violence.',
+    contentRemoved: true,
+    accountSuspended: true,
+  };
+
+  it('tells the author the account is suspended for a Community Guidelines violation', async () => {
+    await expect(
+      build().sendModerationNoticeEmail('user@example.com', suspension),
+    ).resolves.toEqual({ accepted: true, messageId: '<id-1@brevo>' });
+    const { body } = request();
+    expect(body.to).toEqual([{ email: 'user@example.com' }]);
+    expect(body.subject).toBe('FriendsBook - Your account has been suspended');
+    expect(body.textContent).toContain(
+      'suspended because of this Community Guidelines violation',
+    );
+    expect(body.htmlContent).toContain('Your account is temporarily suspended');
+    expect(body.htmlContent).toContain('Violent content');
+  });
+
+  it.each([
+    [401, false],
+    [400, false],
+    [429, true],
+    [503, true],
+  ])('HTTP %i from Brevo: retryable is %s', async (status, retryable) => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status,
+      json: () => Promise.resolve({}),
+    });
+    await expect(
+      build().sendModerationNoticeEmail('a@example.com', suspension),
+    ).rejects.toMatchObject({ retryable });
+  });
+
+  it('does not allow a retry after a timeout, because Brevo may have the email', async () => {
+    fetchMock.mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
+    await expect(
+      build().sendModerationNoticeEmail('a@example.com', suspension),
+    ).rejects.toMatchObject({ retryable: false });
+  });
+
+  it.each([
+    [['delivered', 'requests'], 'delivered'],
+    [['hardBounces', 'requests'], 'failed'],
+    [['requests'], 'unconfirmed'],
+    [undefined, 'unconfirmed'],
+  ])('reads delivery events %j as %s', async (events, state) => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve(
+          events ? { events: events.map((event) => ({ event })) } : {},
+        ),
+    });
+    await expect(
+      build().getDeliveryState('<id-1@brevo>'),
+    ).resolves.toMatchObject({ state });
   });
 });

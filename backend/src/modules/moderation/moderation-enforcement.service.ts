@@ -4,7 +4,11 @@ import { InjectModel } from '@nestjs/mongoose';
 import { existsSync } from 'fs';
 import { copyFile, mkdir, rename, unlink } from 'fs/promises';
 import { Model, Types } from 'mongoose';
-import { MailService } from '../mail/mail.service';
+import {
+  MailDeliveryError,
+  MailService,
+  ModerationNotice,
+} from '../mail/mail.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { User, UserDocument } from '../users/schemas/user.schema';
 import {
@@ -101,6 +105,14 @@ const CONTENT_LABEL: Record<string, string> = {
   [ModerationContentType.STORY]: 'story',
   [ModerationContentType.COMMENT]: 'comment',
 };
+
+/** Waits before sending a notice again after a temporary provider or network failure. */
+const NOTICE_RETRY_DELAYS_MS = [5000, 30000];
+/** How long after acceptance the provider is asked whether the notice was delivered. */
+const DELIVERY_CHECK_DELAY_MS = 60000;
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 export type EnforcementInput = {
   authorId: string;
@@ -211,19 +223,32 @@ export class ModerationEnforcementService {
         .exec();
     }
 
+    let alreadySuspended = false;
     if (suspend) {
-      await this.suspendAccount(input.authorId, violation);
+      alreadySuspended = !(await this.suspendAccount(
+        input.authorId,
+        violation,
+      ));
     }
 
     this.logger.log(
       `MODERATION_ENFORCED violation=${violation._id.toString()} user=${input.authorId} action=${action} categories=${input.categories.join('|') || 'none'}`,
     );
 
-    if (notify) {
+    if (alreadySuspended) {
+      // One suspension, one email: the author was already told when it started.
+      await this.setEmailStatus(
+        violation._id.toString(),
+        ModerationEmailStatus.NOT_REQUIRED,
+      );
+      this.logger.log(
+        `Moderation notice skipped for violation ${violation._id.toString()}: the account was already suspended.`,
+      );
+    } else if (notify) {
       // The email never decides or undoes enforcement; a failure is only recorded.
       void this.sendNotice(violation._id.toString()).catch((error: unknown) => {
-        this.logger.warn(
-          `Moderation notice email failed for violation ${violation._id.toString()}: ${error instanceof Error ? error.message : String(error)}`,
+        this.logger.error(
+          `Moderation notice email failed for violation ${violation._id.toString()}: ${errorText(error)}`,
         );
       });
     }
@@ -262,13 +287,14 @@ export class ModerationEnforcementService {
     }
   }
 
+  /** Returns false when the account was already suspended. */
   private async suspendAccount(
     userId: string,
     violation: ModerationViolationDocument,
   ) {
     const text = this.describe(violation.categories);
     const category = text.label;
-    await this.userModel
+    const result = await this.userModel
       .updateOne(
         { _id: new Types.ObjectId(userId), suspendedAt: { $exists: false } },
         {
@@ -293,6 +319,7 @@ export class ModerationEnforcementService {
       contentRemoved: violation.contentRemoved,
       accountSuspended: true,
     });
+    return result.modifiedCount > 0;
   }
 
   private async sendNotice(violationId: string) {
@@ -312,12 +339,16 @@ export class ModerationEnforcementService {
       .select('email fullName')
       .lean();
     if (!user?.email) {
+      this.logger.error(
+        `Moderation notice not sent for violation ${violationId}: the account has no email address.`,
+      );
       await this.setEmailStatus(violationId, ModerationEmailStatus.FAILED);
       return;
     }
     const text = this.describe(claimed.categories);
     try {
-      const sent = await this.mailService.sendModerationNoticeEmail(
+      const { accepted, messageId } = await this.sendWithRetry(
+        violationId,
         user.email,
         {
           fullName: user.fullName || 'there',
@@ -330,17 +361,72 @@ export class ModerationEnforcementService {
       );
       await this.setEmailStatus(
         violationId,
-        sent ? ModerationEmailStatus.SENT : ModerationEmailStatus.FAILED,
+        accepted ? ModerationEmailStatus.SENT : ModerationEmailStatus.FAILED,
+        messageId,
       );
+      if (!accepted) return;
+      this.logger.log(
+        `Moderation notice accepted by Brevo for violation ${violationId} messageId=${messageId ?? 'unknown'} (delivery not confirmed yet)`,
+      );
+      if (messageId) this.scheduleDeliveryCheck(violationId, messageId);
     } catch (error) {
       await this.setEmailStatus(violationId, ModerationEmailStatus.FAILED);
       throw error;
     }
   }
 
+  private async sendWithRetry(
+    violationId: string,
+    to: string,
+    notice: ModerationNotice,
+  ) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.mailService.sendModerationNoticeEmail(to, notice);
+      } catch (error) {
+        const delay = NOTICE_RETRY_DELAYS_MS[attempt];
+        const retryable = error instanceof MailDeliveryError && error.retryable;
+        if (!retryable || delay === undefined) throw error;
+        this.logger.warn(
+          `Moderation notice for violation ${violationId} not accepted, trying again in ${delay / 1000}s: ${errorText(error)}`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+  }
+
+  /** Records what happened after acceptance. Never resends, so it cannot cause duplicates. */
+  private scheduleDeliveryCheck(violationId: string, messageId: string) {
+    const timer = setTimeout(() => {
+      void this.recordDelivery(violationId, messageId).catch(
+        (error: unknown) => {
+          this.logger.warn(
+            `Could not check delivery of the moderation notice for violation ${violationId}: ${errorText(error)}`,
+          );
+        },
+      );
+    }, DELIVERY_CHECK_DELAY_MS);
+    timer.unref();
+  }
+
+  private async recordDelivery(violationId: string, messageId: string) {
+    const { state, detail } =
+      await this.mailService.getDeliveryState(messageId);
+    await this.violationModel
+      .updateOne(
+        { _id: new Types.ObjectId(violationId) },
+        { $set: { emailDelivery: state } },
+      )
+      .exec();
+    const line = `Moderation notice for violation ${violationId}: ${state} (${detail}) messageId=${messageId}`;
+    if (state === 'delivered') this.logger.log(line);
+    else this.logger.warn(line);
+  }
+
   private async setEmailStatus(
     violationId: string,
     status: ModerationEmailStatus,
+    messageId?: string,
   ) {
     await this.violationModel
       .updateOne(
@@ -351,6 +437,7 @@ export class ModerationEnforcementService {
             ...(status === ModerationEmailStatus.SENT
               ? { emailSentAt: new Date() }
               : {}),
+            ...(messageId ? { emailMessageId: messageId } : {}),
           },
         },
       )

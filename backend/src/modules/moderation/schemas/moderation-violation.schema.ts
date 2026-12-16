@@ -30,6 +30,7 @@ export enum ModerationEmailStatus {
   NOT_REQUIRED = 'not_required',
   PENDING = 'pending',
   SENDING = 'sending',
+  /** Accepted by the email provider; see emailDelivery for what happened afterwards. */
   SENT = 'sent',
   FAILED = 'failed',
 }
@@ -99,6 +100,14 @@ export class ModerationViolation {
 
   @Prop({ required: false })
   emailSentAt?: Date;
+
+  /** The provider's id for the notice, to trace it in the provider's logs. */
+  @Prop({ required: false })
+  emailMessageId?: string;
+
+  /** What the provider reported after accepting the notice. */
+  @Prop({ type: String, required: false })
+  emailDelivery?: 'delivered' | 'failed' | 'unconfirmed';
 
   createdAt?: Date;
   updatedAt?: Date;

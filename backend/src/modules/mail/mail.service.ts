@@ -3,7 +3,20 @@ import { ConfigService } from '@nestjs/config';
 import { OTP_EXPIRY_SECONDS } from '../../common/constants/auth.constants';
 
 const BREVO_SEND_URL = 'https://api.brevo.com/v3/smtp/email';
+const BREVO_EVENTS_URL = 'https://api.brevo.com/v3/smtp/statistics/events';
 const REQUEST_TIMEOUT_MS = 20000;
+
+/** Brevo did not accept an email. `retryable` only when it is safe and useful to send it again. */
+export class MailDeliveryError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+  }
+}
+
+export type MailDeliveryState = 'delivered' | 'failed' | 'unconfirmed';
 
 type OutgoingEmail = {
   to: string;
@@ -27,8 +40,11 @@ export class MailService {
     }
   }
 
-  /** The only place an email leaves the app. Throws when Brevo does not accept it. */
-  private async deliver(email: OutgoingEmail): Promise<void> {
+  /**
+   * The only place an email leaves the app. Throws when Brevo does not accept it.
+   * Returns Brevo's message id: accepted for sending, not yet delivered.
+   */
+  private async deliver(email: OutgoingEmail): Promise<string | undefined> {
     const from = parseAddress(this.configService.get<string>('mail.from'));
     let response: Response;
     try {
@@ -52,19 +68,63 @@ export class MailService {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
-      throw new Error(
+      throw new MailDeliveryError(
         `Brevo could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+        // After a timeout Brevo may already have the email, so a retry could send it twice.
+        (error as Error)?.name !== 'TimeoutError',
       );
     }
+    const data = (await response.json().catch(() => ({}))) as {
+      code?: string;
+      message?: string;
+      messageId?: string;
+    };
     if (!response.ok) {
-      const data = (await response.json().catch(() => ({}))) as {
-        code?: string;
-        message?: string;
-      };
-      throw new Error(
+      throw new MailDeliveryError(
         `Brevo rejected the email: HTTP ${response.status} ${data.code ?? ''} ${data.message ?? ''}`.trim(),
+        response.status === 429 || response.status >= 500,
       );
     }
+    return data.messageId;
+  }
+
+  /** Asks Brevo what happened to an accepted email. "delivered" can still mean the spam folder. */
+  async getDeliveryState(
+    messageId: string,
+  ): Promise<{ state: MailDeliveryState; detail: string }> {
+    const response = await fetch(
+      `${BREVO_EVENTS_URL}?limit=20&messageId=${encodeURIComponent(messageId)}`,
+      {
+        headers: { Accept: 'application/json', 'api-key': this.apiKey },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`Brevo delivery lookup: HTTP ${response.status}`);
+    }
+    const data = (await response.json()) as {
+      events?: { event: string; reason?: string }[];
+    };
+    const events = data.events ?? [];
+    if (events.some((e) => ['delivered', 'opened', 'clicks'].includes(e.event)))
+      return { state: 'delivered', detail: 'delivered' };
+    const failure = events.find((e) =>
+      [
+        'bounces',
+        'hardBounces',
+        'softBounces',
+        'blocked',
+        'invalid',
+        'spam',
+        'error',
+      ].includes(e.event),
+    );
+    return failure
+      ? {
+          state: 'failed',
+          detail: `${failure.event} ${failure.reason ?? ''}`.trim(),
+        }
+      : { state: 'unconfirmed', detail: events[0]?.event ?? 'no events yet' };
   }
 
   async sendOtpEmail(to: string, otp: string, purpose: string): Promise<void> {
@@ -117,25 +177,26 @@ export class MailService {
 
   /**
    * Community Guidelines notice after a moderation enforcement action.
-   * Returns false when Brevo is not configured (nothing was sent); throws if sending fails.
+   * accepted is false when Brevo is not configured (nothing was sent); throws if sending fails.
    */
   async sendModerationNoticeEmail(
     to: string,
     notice: ModerationNotice,
-  ): Promise<boolean> {
+  ): Promise<{ accepted: boolean; messageId?: string }> {
     if (!this.apiKey) {
       this.logger.warn('Moderation notice not sent: Brevo is not configured.');
-      return false;
+      return { accepted: false };
     }
-    const from = this.configService.get<string>('mail.from');
-    await this.deliver({
+    const messageId = await this.deliver({
       to,
-      subject:
-        'Important: Community Guidelines Violation — FriendsBook Account Notice',
+      // Same plain style as the other subjects: urgent wording looks like phishing to spam filters.
+      subject: notice.accountSuspended
+        ? 'FriendsBook - Your account has been suspended'
+        : 'FriendsBook - Community Guidelines notice',
       text: moderationNoticeText(notice),
-      html: moderationNoticeHtml(notice, from || ''),
+      html: moderationNoticeHtml(notice),
     });
-    return true;
+    return { accepted: true, messageId };
   }
 }
 
@@ -183,7 +244,7 @@ function moderationNoticeText(n: ModerationNotice) {
       ? `Action taken: the ${n.contentLabel} has been removed and is no longer visible to anyone.`
       : '',
     n.accountSuspended
-      ? 'Your account has been temporarily suspended. While the suspension is active you cannot log in or use FriendsBook. Your friends, followers, messages and other account data have not been deleted.'
+      ? 'Your account has been temporarily suspended because of this Community Guidelines violation. While the suspension is active you cannot log in or use FriendsBook. Your friends, followers, messages and other account data have not been deleted.'
       : 'Your account remains active. Repeated or serious violations may lead to a suspension.',
     '',
     'If you believe this decision is a mistake, reply to this email to request a review. Our team will look at it and let you know the outcome.',
@@ -196,7 +257,7 @@ function moderationNoticeText(n: ModerationNotice) {
     .join('\n');
 }
 
-function moderationNoticeHtml(n: ModerationNotice, replyTo: string) {
+function moderationNoticeHtml(n: ModerationNotice) {
   const name = escapeHtml(n.fullName);
   const content = escapeHtml(n.contentLabel);
   const row = (label: string, value: string) => `
@@ -207,14 +268,11 @@ function moderationNoticeHtml(n: ModerationNotice, replyTo: string) {
   const status = n.accountSuspended
     ? `<div style="margin:20px 0 0;padding:14px 16px;border-radius:12px;background:#fff1f2;border:1px solid #fecdd3;">
                 <p style="margin:0 0 4px;font-size:14px;font-weight:700;color:#9f1239;">Your account is temporarily suspended</p>
-                <p style="margin:0;font-size:14px;line-height:1.55;color:#881337;">While this restriction is active you cannot log in or use FriendsBook. Your friends, followers, messages and other account data have <strong>not</strong> been deleted.</p>
+                <p style="margin:0;font-size:14px;line-height:1.55;color:#881337;">This is because of the Community Guidelines violation described above. While this restriction is active you cannot log in or use FriendsBook. Your friends, followers, messages and other account data have <strong>not</strong> been deleted.</p>
               </div>`
     : `<div style="margin:20px 0 0;padding:14px 16px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;">
                 <p style="margin:0;font-size:14px;line-height:1.55;color:#334155;">Your account remains active. Repeated or serious violations may lead to a suspension.</p>
               </div>`;
-  const reply = replyTo
-    ? `reply to this email (${escapeHtml(replyTo)})`
-    : 'reply to this email';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -245,7 +303,7 @@ function moderationNoticeHtml(n: ModerationNotice, replyTo: string) {
           <tr>
             <td style="padding:20px 24px 8px;font-family:Arial,Helvetica,sans-serif;">
               <p style="margin:0 0 6px;font-size:15px;font-weight:700;color:#0f172a;">Think this is a mistake?</p>
-              <p style="margin:0;font-size:14px;line-height:1.55;color:#475569;">You can ask us to review this decision: ${reply} with a short explanation. Our team will look at it and let you know the outcome.</p>
+              <p style="margin:0;font-size:14px;line-height:1.55;color:#475569;">You can ask us to review this decision: reply to this email with a short explanation. Our team will look at it and let you know the outcome.</p>
             </td>
           </tr>
           <tr>
