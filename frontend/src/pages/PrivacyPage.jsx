@@ -203,9 +203,9 @@ const FORMATS = [
   },
   {
     Icon: MessageCircle,
-    title: 'Comments and messages',
+    title: 'Comments',
     limits: ['Up to 2,000 characters'],
-    text: 'Comments, message text and pictures sent in chat are checked too. Content that does not pass is not sent.',
+    text: 'Comments are checked too, and one that does not pass is not posted. Private chat messages are not checked.',
   },
 ];
 

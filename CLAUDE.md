@@ -51,7 +51,7 @@ Adding a server event takes three edits: emit it in the backend, register it in 
 
 **Categorization.** `CategorizationService` gives each published post and reel one topic through an OpenAI-compatible chat API (`AI_CATEGORY_*`, falling back to `OPENAI_API_KEY`), in the background and separately from moderation. The queue is the documents' own `categoryStatus` and `categoryNextAttemptAt`. Uncategorized content is never recommended to strangers, only shown to the author's friends and followers in stage 2. Category ids live in `interest.constants.ts` and are repeated in `frontend/src/constants/interests.js`.
 
-**Moderation.** Posts, comments, reels, stories, and chat text and images go through `ModerationService.evaluateForPublish()` first (chat video/audio and marketplace listings do not). It returns `PUBLISH`, `REJECT` or `HOLD_PENDING`; callers must handle all three. Low confidence counts as a reject, and a provider timeout or outage gives `HOLD_PENDING`. Video is rejected unless the provider is `mock` or `AI_MODERATION_VIDEO_ENABLED=true`.
+**Moderation.** Posts, comments, reels and stories go through `ModerationService.evaluateForPublish()` first (private chat messages and marketplace listings do not). It returns `PUBLISH`, `REJECT` or `HOLD_PENDING`; callers must handle all three. Low confidence counts as a reject, and a provider timeout or outage gives `HOLD_PENDING`. Video is rejected unless the provider is `mock` or `AI_MODERATION_VIDEO_ENABLED=true`.
 
 **Providers.** Moderation and marketplace each choose a mock or external provider through a DI token and env var. Mock is the default, and choosing external can silently fall back to mock: moderation when its URL or key is missing, marketplace always, since its external provider is a stub.
 

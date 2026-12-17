@@ -41,9 +41,12 @@ export class Conversation {
 
 export const ConversationSchema = SchemaFactory.createForClass(Conversation);
 
-ConversationSchema.index(
+/** The database rule behind "one conversation per pair". */
+export const PAIR_KEY_INDEX = [
   { pairKey: 1 },
   { unique: true, sparse: true, name: 'conversation_pair_key_unique' },
-);
+] as const;
+
+ConversationSchema.index(...PAIR_KEY_INDEX);
 ConversationSchema.index({ participants: 1 });
 ConversationSchema.index({ updatedAt: -1 });

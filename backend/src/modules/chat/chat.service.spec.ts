@@ -8,7 +8,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { Types } from 'mongoose';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
-import { ModerationService } from '../moderation/moderation.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { UsersService } from '../users/users.service';
 import { ChatService } from './chat.service';
@@ -26,6 +25,7 @@ describe('ChatService', () => {
     findOne: jest.Mock;
     findById: jest.Mock;
     create: jest.Mock;
+    collection: { createIndex: jest.Mock };
   };
   let messageModel: {
     create: jest.Mock;
@@ -53,6 +53,7 @@ describe('ChatService', () => {
       findOne: jest.fn(),
       findById: jest.fn(),
       create: jest.fn(),
+      collection: { createIndex: jest.fn().mockResolvedValue('ok') },
     };
     messageModel = {
       create: jest.fn(),
@@ -100,17 +101,52 @@ describe('ChatService', () => {
         { provide: FriendsService, useValue: friendsService },
         { provide: UsersService, useValue: usersService },
         { provide: MediaService, useValue: mediaService },
-        {
-          provide: ModerationService,
-          useValue: {
-            evaluateForPublish: jest.fn().mockResolvedValue({ outcome: 'PUBLISH' }),
-          },
-        },
         { provide: NotificationsGateway, useValue: notificationsGateway },
       ],
     }).compile();
 
     service = module.get(ChatService);
+  });
+
+  it('opens one conversation when the same chat is requested twice at once', async () => {
+    let stored: any = null;
+    let hasIndex = false;
+    conversationModel.collection.createIndex.mockImplementation(async () => {
+      hasIndex = true;
+    });
+    conversationModel.findOne.mockImplementation(() => ({
+      exec: async () => stored,
+    }));
+    const created: any[] = [];
+    conversationModel.create.mockImplementation(async (doc: any) => {
+      if (hasIndex && stored) throw Object.assign(new Error('dup'), { code: 11000 });
+      // Both requests looked before either one saved.
+      stored = { _id: new Types.ObjectId(), ...doc };
+      created.push(stored);
+      return stored;
+    });
+
+    const [first, second] = await Promise.all([
+      service.getOrCreateConversation(userA, userB),
+      service.getOrCreateConversation(userA, userB),
+    ]);
+
+    expect(conversationModel.create).toHaveBeenCalledTimes(2);
+    expect(created).toHaveLength(1);
+    expect(second.conversation.id).toBe(first.conversation.id);
+    expect(new Set(first.conversation.participants)).toEqual(
+      new Set([userA, userB]),
+    );
+  });
+
+  it('never opens a chat with yourself, however the id is written', async () => {
+    await expect(
+      service.getOrCreateConversation(userA, userA.toUpperCase()),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.sendMessage({ senderId: userA, recipientId: userA, content: 'hi' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(conversationModel.create).not.toHaveBeenCalled();
   });
 
   it('rejects empty messages', async () => {

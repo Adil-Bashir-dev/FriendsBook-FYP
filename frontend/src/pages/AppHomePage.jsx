@@ -4,7 +4,6 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Alert from '../components/auth/Alert';
 import ConfirmDialog from '../components/ConfirmDialog';
-import OnlineFriends from '../components/friends/OnlineFriends';
 import AppShell from '../components/layout/AppShell';
 import Toasts from '../components/ui/Toasts';
 import FeedEnd from '../components/posts/FeedEnd';
@@ -486,7 +485,6 @@ function AppHomePage() {
 
   return (
     <AppShell title="Home Feed">
-      <OnlineFriends />
       <Toasts>
         <Alert type="error" message={feedError} />
         <Alert type="success" message={feedInfo} />

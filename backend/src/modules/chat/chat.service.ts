@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
@@ -21,12 +22,12 @@ import {
 import { readMp4DurationSeconds } from '../stories/mp4-duration';
 import { FriendsService } from '../friends/friends.service';
 import { MediaService } from '../media/media.service';
-import { ModerationService } from '../moderation/moderation.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { UsersService } from '../users/users.service';
 import {
   Conversation,
   ConversationDocument,
+  PAIR_KEY_INDEX,
 } from './schemas/conversation.schema';
 import {
   Message,
@@ -36,6 +37,8 @@ import {
 
 @Injectable()
 export class ChatService implements OnModuleInit {
+  private readonly logger = new Logger(ChatService.name);
+
   /** userId -> conversation currently open on a specific socket */
   private readonly activeConversationByUser = new Map<
     string,
@@ -50,7 +53,6 @@ export class ChatService implements OnModuleInit {
     private readonly friendsService: FriendsService,
     private readonly usersService: UsersService,
     private readonly mediaService: MediaService,
-    private readonly moderationService: ModerationService,
     private readonly notificationsGateway: NotificationsGateway,
   ) {}
 
@@ -78,6 +80,8 @@ export class ChatService implements OnModuleInit {
       }
     }
 
+    await this.mergeDuplicateConversations();
+
     const missing = await this.conversationModel
       .find({
         $or: [{ pairKey: { $exists: false } }, { pairKey: null }, { pairKey: '' }],
@@ -92,6 +96,88 @@ export class ChatService implements OnModuleInit {
       } catch {
         // This pair is already stored on another document.
       }
+    }
+    await this.ensurePairKeyIndex();
+  }
+
+  /**
+   * Mongoose only builds indexes at startup, so clearing the database while the API runs loses
+   * this one, and two simultaneous "open chat" requests could then each create a conversation.
+   * Does nothing when the index already exists.
+   */
+  private async ensurePairKeyIndex() {
+    try {
+      await this.conversationModel.collection.createIndex(...PAIR_KEY_INDEX);
+    } catch (error) {
+      this.logger.error(
+        `Conversation pair index is missing, duplicate chats are possible: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /** Joins conversations stored twice for the same pair into the oldest one, keeping all messages. */
+  private async mergeDuplicateConversations() {
+    const groups = await this.conversationModel.aggregate<{
+      ids: Types.ObjectId[];
+    }>([
+      { $match: { participants: { $size: 2 } } },
+      { $sort: { createdAt: 1, _id: 1 } },
+      { $group: { _id: '$participants', ids: { $push: '$_id' } } },
+      { $match: { 'ids.1': { $exists: true } } },
+    ]);
+    for (const { ids } of groups) {
+      const copies = await this.conversationModel
+        .find({ _id: { $in: ids } })
+        .sort({ createdAt: 1, _id: 1 })
+        .exec();
+      const [keep, ...extra] = copies;
+      if (!extra.length) continue;
+      const extraIds = extra.map((copy) => copy._id);
+
+      // Messages move first: if anything fails, nothing has been deleted yet.
+      await this.messageModel
+        .updateMany(
+          { conversationId: { $in: extraIds } },
+          { $set: { conversationId: keep._id } },
+          { timestamps: false },
+        )
+        .exec();
+      const last = await this.messageModel
+        .findOne({ conversationId: keep._id })
+        .sort({ createdAt: -1 })
+        .exec();
+      const participantStates = keep.participants.map((userId) => {
+        const states = copies.flatMap((copy) =>
+          copy.participantStates.filter((s) => s.userId.equals(userId)),
+        );
+        const reads = states.flatMap((s) => (s.lastReadAt ? [+s.lastReadAt] : []));
+        return {
+          userId,
+          unreadCount: states.reduce((sum, s) => sum + (s.unreadCount || 0), 0),
+          ...(reads.length ? { lastReadAt: new Date(Math.max(...reads)) } : {}),
+        };
+      });
+      await this.conversationModel
+        .updateOne(
+          { _id: keep._id },
+          {
+            $set: {
+              participantStates,
+              updatedAt: new Date(
+                Math.max(...copies.map((copy) => +(copy.updatedAt ?? 0))),
+              ),
+              ...(last ? { lastMessageId: last._id } : {}),
+            },
+          },
+          { timestamps: false },
+        )
+        .exec();
+      await this.conversationModel
+        .deleteMany({ _id: { $in: extraIds } })
+        .exec();
+      this.logger.log(
+        `Merged ${extra.length} duplicate conversation(s) into ${keep._id.toString()}.`,
+      );
     }
   }
 
@@ -329,6 +415,7 @@ export class ChatService implements OnModuleInit {
 
   /**
    * Socket primary send path (D10=A).
+   * Private messages are not moderated: that is for posts, reels, stories and comments.
    */
   async sendMessage(input: {
     senderId: string;
@@ -353,8 +440,6 @@ export class ChatService implements OnModuleInit {
         `Message cannot exceed ${CHAT_TEXT_MAX_LENGTH} characters.`,
       );
     }
-
-    await this.assertChatContentAllowed(text, imageUrl);
 
     let conversation: ConversationDocument;
     let recipientId: string;
@@ -578,7 +663,14 @@ export class ChatService implements OnModuleInit {
   }
 
   private async findOrCreateConversationDoc(userA: string, userB: string) {
-    const pairKey = this.pairKeyFor(userA, userB);
+    // The same id can be written in different ways (e.g. upper case), so compare the real ids.
+    const [idA, idB] = [userA, userB].map((id) =>
+      new Types.ObjectId(id).toString(),
+    );
+    if (idA === idB) {
+      throw new BadRequestException('You cannot chat with yourself.');
+    }
+    const pairKey = this.pairKeyFor(idA, idB);
     const sorted = pairKey
       .split(':')
       .map((id) => new Types.ObjectId(id));
@@ -597,6 +689,7 @@ export class ChatService implements OnModuleInit {
       return conversation;
     }
 
+    await this.ensurePairKeyIndex();
     try {
       conversation = await this.conversationModel.create({
         participants: sorted,
@@ -667,38 +760,6 @@ export class ChatService implements OnModuleInit {
     state.lastReadAt = new Date();
   }
 
-  private async assertChatContentAllowed(text: string, imageUrl?: string) {
-    if (text) {
-      const decision = await this.moderationService.evaluateForPublish({
-        contentType: 'comment',
-        text,
-      });
-      if (decision.outcome === 'REJECT') {
-        throw new BadRequestException(decision.message);
-      }
-      if (decision.outcome === 'HOLD_PENDING') {
-        throw new BadRequestException(
-          'Your message is under review and could not be sent yet.',
-        );
-      }
-    }
-
-    if (imageUrl) {
-      const decision = await this.moderationService.evaluateForPublish({
-        contentType: 'image',
-        mediaUrls: [imageUrl],
-      });
-      if (decision.outcome === 'REJECT') {
-        throw new BadRequestException(decision.message);
-      }
-      if (decision.outcome === 'HOLD_PENDING') {
-        throw new BadRequestException(
-          'Your image is under review and could not be sent yet.',
-        );
-      }
-    }
-  }
-
   private async toConversationDto(
     conversation: ConversationDocument,
     viewerId: string,
@@ -754,9 +815,6 @@ export class ChatService implements OnModuleInit {
       throw new BadRequestException(
         `Message cannot exceed ${CHAT_TEXT_MAX_LENGTH} characters.`,
       );
-    }
-    if (text) {
-      await this.assertChatContentAllowed(text);
     }
     message.content = text;
     message.editedAt = new Date();
